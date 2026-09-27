@@ -150,61 +150,99 @@
       for (let k = 0; k < dotOp.length; k++) {
         const op = dotOp[k][1];
         opLo = Math.min(opLo, op); opHi = Math.max(opHi, op);
-        if (op < 0.66 - 1e-4 || op > 0.80 + 1e-4) inBand = false;
+        if (op < 0.16 - 1e-4 || op > 0.28 + 1e-4) inBand = false;
         if (k && op < dotOp[k - 1][1] - 1e-4) monotone = false;
         if (k && dotOp[k][0] === dotOp[k - 1][0] && Math.abs(op - dotOp[k - 1][1]) > 1e-4) monotone = false;
       }
-      // The colour: a ramp from the theme's warm grey #a59f8c, for the least
-      // important note, to the accent red, for the most.  Every fill stays
-      // warm (R >= G >= B), and green falls as importance rises — the red's
-      // green channel is the lowest of the three.
-      const fills = [];
-      view.svg.querySelectorAll(".tufte-map-dot:not(.tufte-map-dot-anchor)").forEach(function (el) {
-        // A color-mix() computes to `color(srgb r g b)` in 0..1, a plain
-        // colour to `rgb(r, g, b)` in 0..255; bring both to 0..255.
+      // The colour: ONE tint of the accent — 55 % red, 45 % white — for every
+      // ordinary note; the full red is the summit anchors' alone.
+      // A color-mix() computes to `color(srgb r g b)` in 0..1, a plain
+      // colour to `rgb(r, g, b)` in 0..255; bring both to 0..255.
+      const fillRgb = function (el) {
         const f = getComputedStyle(el).fill;
         const unit = f.indexOf("color(srgb") === 0 ? 255 : 1;
-        const rgb = (f.replace("color(srgb", "").match(/[\d.]+/g) || [])
+        return (f.replace("color(srgb", "").match(/[\d.]+/g) || [])
           .slice(0, 3).map(function (v) { return Math.round(Number(v) * unit); });
-        fills.push([view.model.nodes[+el.getAttribute("data-i")].importance, rgb]);
+      };
+      let anchorRed = true, anchorFills = 0, accent = null;
+      view.svg.querySelectorAll(".tufte-map-dot-anchor").forEach(function (el) {
+        const rgb = fillRgb(el);
+        anchorFills++;
+        if (!accent) accent = rgb;
+        else if (rgb.some(function (v, c) { return Math.abs(v - accent[c]) > 1; })) anchorRed = false;
+      });
+      // Under the Tufte theme the accent is rgb(160, 0, 0), so the tint is
+      // about rgb(203, 115, 115).
+      const tint = accent ? accent.map(function (v) { return Math.round(0.55 * v + 0.45 * 255); }) : null;
+      const fills = [];
+      view.svg.querySelectorAll(".tufte-map-dot:not(.tufte-map-dot-anchor)").forEach(function (el) {
+        fills.push([view.model.nodes[+el.getAttribute("data-i")].importance, fillRgb(el)]);
       });
       fills.sort(function (a, b) { return a[0] - b[0]; });
-      let warmAll = true, greenFalls = true;
-      for (let k = 0; k < fills.length; k++) {
+      let oneTint = fills.length > 0 && tint !== null;
+      for (let k = 0; k < fills.length && oneTint; k++) {
         const rgb = fills[k][1];
-        if (!(rgb[0] >= rgb[1] && rgb[1] >= rgb[2])) warmAll = false;
-        if (k && rgb[1] > fills[k - 1][1][1] + 1) greenFalls = false;
+        if (rgb.length !== 3 || rgb.some(function (v, c) { return Math.abs(v - tint[c]) > 2; })) oneTint = false;
       }
       const least = fills.length ? fills[0][1] : null;
       const most = fills.length ? fills[fills.length - 1][1] : null;
-      const redder = least && most ? (most[0] - most[1]) - (least[0] - least[1]) : 0;
-      step("non-summit dots run from warm grey to red by importance",
-        "the least important non-anchor dot is rgb(165, 159, 140) ± 1; the most important's R − G exceeds it by 60 or more; G never rises with importance (± 1); every fill has R >= G >= B",
-        warmAll && greenFalls && !!least && Math.abs(least[0] - 165) <= 1 &&
-        Math.abs(least[1] - 159) <= 1 && Math.abs(least[2] - 140) <= 1 && redder >= 60,
-        { warmAll: warmAll, greenFalls: greenFalls, least: least, most: most, redder: redder,
+      const accentIsRed = accent !== null && accent.join(",") === "160,0,0";
+      step("non-summit dots are one tint of the red; the summit anchors alone are the full red",
+        "every non-anchor dot's fill is the 55 % mix of the anchors' accent with white (about rgb(203, 115, 115)) ± 2 per channel whatever its importance, and every anchor's fill is the accent rgb(160, 0, 0)",
+        oneTint && anchorRed && accentIsRed && anchorFills > 0,
+        { dots: fills.length, least: least, most: most, tint: tint, accent: accent, anchors: anchorFills,
+          anchorRed: anchorRed,
           importance: fills.length ? [+fills[0][0].toFixed(3), +fills[fills.length - 1][0].toFixed(3)] : null });
 
-      step("non-summit dots draw at 0.66–0.80 by importance, summits at full strength",
-        "every non-anchor dot's computed opacity lies in [0.66, 0.80] and never falls as importance rises (equal importance, equal opacity); every anchor is at 1",
+      step("non-summit dots draw at 0.16–0.28 by centrality, summits at full strength",
+        "every non-anchor dot's computed opacity lies in [0.16, 0.28] and never falls as importance rises (equal importance, equal opacity); every anchor is at 1",
         dotOp.length > 0 && inBand && monotone && anchorsSeen > 0 && anchorOp === 1,
         { dots: dotOp.length, lo: +opLo.toFixed(3), hi: +opHi.toFixed(3), anchors: anchorsSeen, anchorOpacity: anchorOp });
 
       /* 1c — one size, and the reader's multiplier ------------------------ */
+      // The summit anchors are a different kind of mark: SUMMIT_DOT_SCALE
+      // times the ladder's TOP for the least important summit, up to
+      // SUMMIT_DOT_SPREAD (a fifth) larger for the most; the flat ladder is
+      // the ordinary dots'.
       const drawnRadii = function () {
         const out = new Map();
-        view.svg.querySelectorAll(".tufte-map-dot").forEach(function (el) {
+        view.svg.querySelectorAll(".tufte-map-dot:not(.tufte-map-dot-anchor)").forEach(function (el) {
           out.set(el.getAttribute("data-i"), +el.getAttribute("r"));
         });
         return out;
       };
+      const anchorRadii = function () {
+        return Array.prototype.map.call(view.svg.querySelectorAll(".tufte-map-dot-anchor"),
+          function (el) { return +el.getAttribute("r"); });
+      };
       const r1 = drawnRadii();
       const r1v = Array.from(r1.values());
       const spread = Math.max.apply(null, r1v) / Math.min.apply(null, r1v);
+      const a1 = anchorRadii();
+      const K = window.module.exports.__core.constants;
+      const anchorScale = K.SUMMIT_DOT_SCALE, anchorSpread = K.SUMMIT_DOT_SPREAD;
+      // The ladder's top is markerRadiusPt(1) at the sheet's scale and the
+      // compact multiplier k (floored) — not the largest ordinary r, which is
+      // the most important ORDINARY note's rung, below the top.
+      const ladderTop = function () {
+        const L = view.layout || {};
+        const sz = L.dots || { k: 1, floorPt: 0 };
+        const sc = L.scale > 0 ? L.scale : +view.svg.getAttribute("data-scale");
+        return Math.max(sz.floorPt || 0, (sz.k || 1) * sc * K.DOT_RADIUS_PT * (1 + K.DOT_SPREAD));
+      };
+      const top1 = ladderTop();
+      const aMin = Math.min.apply(null, a1), aMax = Math.max.apply(null, a1);
+      const anchorRatio = aMax / aMin;
+      // `r` is written to three decimals: the ratio carries ~3e-3 of that.
+      const anchorsRanged = a1.length > 1 ? Math.abs(anchorRatio - (1 + anchorSpread)) <= 3e-3 : a1.length === 1;
+      const anchorsScaled = a1.length > 0 && a1.every(function (r) {
+        return r >= top1 * anchorScale - 2e-3 && r <= top1 * anchorScale * (1 + anchorSpread) + 2e-3;
+      });
       state.plugin.settings.dotSize = 2;
       view.refreshFromSettings("names");
       await wait(80);
       const r2 = drawnRadii();
+      const a2 = anchorRadii();
       // `r` is written to three decimals, so each side carries up to 5e-4 of
       // rounding and the dotsDoubled one twice that.
       let dotsDoubled = r2.size === r1.size, worstDouble = 0;
@@ -213,14 +251,69 @@
         worstDouble = Math.max(worstDouble, d);
         if (!(d <= 1.5e-3)) dotsDoubled = false;
       });
+      // The anchors are drawn in the same order both times (the renderer's
+      // order is by importance), so they pair index for index.
+      let anchorsDoubled = a2.length === a1.length && a1.length > 0;
+      a1.forEach(function (r, k) {
+        const d = Math.abs(a2[k] - 2 * r);
+        worstDouble = Math.max(worstDouble, d);
+        if (!(d <= 1.5e-3)) anchorsDoubled = false;
+      });
       state.plugin.settings.dotSize = 1;
       view.refreshFromSettings("names");
       await wait(80);
-      step("dots are one size, the most important a tenth larger",
-        "over the drawn circles max r / min r <= 1.10; dot size 2 doubles every radius (to the 3-decimal rounding of r), and 1 restores it",
-        spread <= 1.10 + 1e-6 && dotsDoubled && drawnRadii().size === r1.size,
+      step("dots are one size, the most important a tenth larger; the summit anchors are the larger mark, ranked over a fifth",
+        "over the ordinary circles max r / min r <= 1.10; over the anchors max r / min r is 1 + SUMMIT_DOT_SPREAD (1.20) ± 3e-3, and every anchor r lies in [ladder top × SUMMIT_DOT_SCALE, × (1 + SUMMIT_DOT_SPREAD)] ± 2e-3; dot size 2 doubles every radius, anchors included (to the 3-decimal rounding of r), and 1 restores it",
+        spread <= 1.10 + 1e-6 && anchorsRanged && anchorsScaled && dotsDoubled && anchorsDoubled &&
+        drawnRadii().size === r1.size,
         { spread: +spread.toFixed(4), rMin: Math.min.apply(null, r1v), rMax: Math.max.apply(null, r1v),
-          worstDoubleError: +worstDouble.toFixed(5) });
+          anchors: a1.length, anchorMin: aMin, anchorMax: aMax, anchorRatio: +anchorRatio.toFixed(4),
+          ladderTop: +top1.toFixed(4), anchorScale: anchorScale, anchorSpread: anchorSpread,
+          anchorsDoubled: anchorsDoubled, worstDoubleError: +worstDouble.toFixed(5) });
+
+      /* 1c' — the summit dot sits on its summit ------------------------- */
+      // anchorPeaks draws each anchor note AT the centre of its peak's top
+      // (sx, sy — peakCentres), so every anchor circle's cx / cy is the sheet
+      // position of that centre — the renderer's X() / Y() over the drawn
+      // (possibly turned) model and the layout's viewport, written with
+      // toFixed(2).
+      const sheetAt = function (x, y) {
+        const L = view.layout, vp = L.viewport, S = L.sheetWidthPt / vp.w;
+        return [((x - vp.x) * S).toFixed(2), ((vp.y + vp.h - y) * S).toFixed(2)];
+      };
+      const anchorCircles = function () {
+        const out = {};
+        view.svg.querySelectorAll(".tufte-map-dot-anchor").forEach(function (el) {
+          out[el.getAttribute("data-i")] = [el.getAttribute("cx"), el.getAttribute("cy")];
+        });
+        return out;
+      };
+      const circleAt = function (i) {
+        const el = view.svg.querySelector('.tufte-map-dot[data-i="' + i + '"]');
+        return el ? [el.getAttribute("cx"), el.getAttribute("cy")] : null;
+      };
+      const onPeak = function () {
+        const dm = view.drawModel, circles = anchorCircles();
+        let checked = 0, off = [];
+        dm.peaks.forEach(function (p) {
+          if (p.anchor === null) return;
+          const got = circles[String(p.anchor)];
+          // A nearest-note fallback beyond the radius is left where it was laid out (snap 0).
+          const n = dm.nodes[p.anchor];
+          const want = p.snap === 0 ? sheetAt(n.x0, n.y0) : sheetAt(p.sx, p.sy);
+          checked++;
+          if (!got || got[0] !== want[0] || got[1] !== want[1]) off.push(p.name + " " + JSON.stringify(got) + " != " + JSON.stringify(want));
+        });
+        return { checked: checked, off: off };
+      };
+      const peakCheck = onPeak();
+      step("each summit's red dot is drawn on its summit",
+        "every .tufte-map-dot-anchor circle's cx / cy equals the sheet position of its peak's centre (X(p.sx), Y(p.sy)) to the 2 decimals cx is written with",
+        peakCheck.checked > 0 && peakCheck.off.length === 0 &&
+        peakCheck.checked === Object.keys(anchorCircles()).length,
+        { anchors: peakCheck.checked, off: peakCheck.off,
+          snaps: view.model.peaks.map(function (p) { return p.snap === null || p.snap === undefined ? null : +p.snap.toFixed(4); }),
+          rotated: !!view.drawModel.rotated });
 
       /* 1d — the importance sliders ------------------------------------- */
       // The harness's files carry no stat, so every size is 0; give the
@@ -251,7 +344,8 @@
       });
       view.model.nodes.forEach(function (nd, i) { nd.size = i === pick ? 1e6 : i; });
       const typoHub = nodeIndexByTitle("Typography");
-      const hubXY = [view.model.nodes[typoHub].x, view.model.nodes[typoHub].y];
+      const hubXY0 = [view.model.nodes[typoHub].x0, view.model.nodes[typoHub].y0];
+      const circlesBefore = JSON.stringify(anchorCircles());
       const layoutBefore = view.model.layoutPositions;
       const modelBefore = view.model;
       if (sliders.every(Boolean)) { slide(sliders[0], 0); slide(sliders[1], 0); slide(sliders[2], 10); }
@@ -264,8 +358,19 @@
       const peakNames = view.model.peaks.map(function (p) { return p.name; });
       const rowsMatch = JSON.stringify(rowNames()) === JSON.stringify(peakNames);
       const renamed = pick >= 0 && view.model.peaks[typo].name === view.model.nodes[pick].title;
+      // The same model and laid-out positions.  The hub, no longer
+      // Typography's anchor, goes back to its laid-out place (x0 / y0) unless
+      // it anchors another summit; the new anchor's dot goes onto the peak.
+      const hubNode = view.model.nodes[typoHub];
       const unmoved = view.model === modelBefore && view.model.layoutPositions === layoutBefore &&
-        view.model.nodes[typoHub].x === hubXY[0] && view.model.nodes[typoHub].y === hubXY[1];
+        hubNode.x0 === hubXY0[0] && hubNode.y0 === hubXY0[1] &&
+        (hubNode.summit !== null || (hubNode.x === hubXY0[0] && hubNode.y === hubXY0[1]));
+      const dmHub = view.drawModel.nodes[typoHub], dmTypo = view.drawModel.peaks[typo];
+      const hubCircle = circleAt(typoHub), pickCircle = pick >= 0 ? circleAt(pick) : null;
+      const hubBack = hubNode.summit !== null ||
+        JSON.stringify(hubCircle) === JSON.stringify(sheetAt(dmHub.x0, dmHub.y0));
+      const pickOnPeak = pick >= 0 && JSON.stringify(pickCircle) === JSON.stringify(sheetAt(dmTypo.sx, dmTypo.sy));
+      const reweightedOnPeak = onPeak().off.length === 0;
       const weighted = view.model.importance && view.model.importance.length === 10;
       const sixPeaks = view.model.peaks.length === 6;
       if (sliders.every(Boolean)) { slide(sliders[0], 5); slide(sliders[1], 5); slide(sliders[2], 0); }
@@ -273,11 +378,14 @@
       view.model.nodes.forEach(function (nd) { nd.size = 0; });
       const restored = view.model.peaks.map(function (p) { return p.name; }).sort().join(",") ===
         ["Typography", "Cartography", "Rhetoric", "Statistics", "Color", "Notebooks"].sort().join(",");
+      const circlesRestored = JSON.stringify(anchorCircles()) === circlesBefore;
       document.getElementById("settings-host").textContent = "";
       step("the importance sliders re-anchor without a relayout",
-        "inbound 0, outbound 0, length 10 through the settings tab: the same model and positions, model.importance.length 10, six peaks, the largest note on Typography's hill renames that summit, the margin rows follow; the defaults bring the six hubs back",
-        sliders.every(Boolean) && unmoved && weighted && sixPeaks && renamed && rowsMatch && restored,
+        "inbound 0, outbound 0, length 10 through the settings tab: the same model and laid-out positions, model.importance.length 10, six peaks, the largest note on Typography's hill renames that summit and its dot is drawn on the peak while the hub's dot goes back to its laid-out place, the margin rows follow; the defaults bring the six hubs back and every anchor dot to where it started",
+        sliders.every(Boolean) && unmoved && weighted && sixPeaks && renamed && rowsMatch && restored &&
+          hubBack && pickOnPeak && reweightedOnPeak && circlesRestored,
         { sliders: sliders.filter(Boolean).length, unmoved: unmoved, weighted: !!weighted, peaks: view.model.peaks.length,
+          hubBack: hubBack, pickOnPeak: pickOnPeak, reweightedOnPeak: reweightedOnPeak, circlesRestored: circlesRestored,
           renamedTo: pick >= 0 ? view.model.nodes[pick].title : null, rowsMatch: rowsMatch,
           restored: view.model.peaks.map(function (p) { return p.name; }) });
 
@@ -314,6 +422,23 @@
       view.svg.querySelectorAll(".tufte-map-dot.tufte-map-lit").forEach(function (el) {
         litMin = Math.min(litMin, +getComputedStyle(el).opacity);
       });
+      // An unlit ordinary dot dims FROM its rest (rest × --tufte-map-dim-hot),
+      // never up to the token: at 16 to 28 per cent it already rests below it.
+      const dimHotTok = +getComputedStyle(root).getPropertyValue("--tufte-map-dim-hot");
+      let unlitChecked = 0, unlitBad = 0, unlitSample = null;
+      view.svg.querySelectorAll(".tufte-map-dot:not(.tufte-map-dot-anchor):not(.tufte-map-lit)").forEach(function (el) {
+        const c = +(el.style.getPropertyValue("--c") || 1);
+        const rest = 0.16 + (0.28 - 0.16) * c;
+        const op = +getComputedStyle(el).opacity;
+        unlitChecked++;
+        if (!(Math.abs(op - rest * dimHotTok) <= 2e-3 && op < rest)) unlitBad++;
+        if (!unlitSample) unlitSample = { c: c, rest: +rest.toFixed(4), hot: +op.toFixed(4) };
+      });
+      step("an unlit ordinary dot dims from its own rest under a hover",
+        "while a hub is hot, every unlit non-anchor dot computes to its rest opacity (0.16 + 0.12·--c) × --tufte-map-dim-hot ± 2e-3, strictly below its rest",
+        dimHotTok > 0 && unlitChecked > 0 && unlitBad === 0,
+        { dimHot: dimHotTok, checked: unlitChecked, bad: unlitBad, sample: unlitSample });
+
       step("a hovered dot and its neighbours rise to full strength",
         "the hovered note's dot and every lit neighbour compute to opacity 1, out of the centrality band",
         hubOp === 1 && litMin === 1 && litCount() === deg + 1,
@@ -605,6 +730,10 @@
       const placedBefore = view.model.counts.placed;
       const hubBefore = { x: view.model.nodes[hub].x, y: view.model.nodes[hub].y };
       const hubPath = view.model.nodes[hub].path;
+      // The summits the refresh will be warmed from, copied before it
+      // overwrites the cache, and the frame they belong to.
+      const savedSummits = JSON.parse(JSON.stringify(view.plugin.cache.summits || {}));
+      const savedFrameW = view.plugin.cache.frameW;
       state.addNotes(10);
       await until(function () {
         return view.model && view.model.counts.placed === placedBefore + 10;
@@ -613,12 +742,33 @@
       await wait(200);
       const hubNow = view.model.nodes.find(function (n) { return n.path === hubPath; });
       const moved = Math.hypot(hubNow.x - hubBefore.x, hubNow.y - hubBefore.y);
+      // A note that anchored a summit before the refresh is a returning
+      // anchor; in the same frame it keeps a summit (its own, or — if its hill
+      // gained a more important note — none, which the check reports).
+      const sameFrame = view.model.frameW === savedFrameW;
+      let returning = 0, keptSummit = 0;
+      const lost = [];
+      Object.keys(savedSummits).forEach(function (path) {
+        const i = view.model.nodes.findIndex(function (n) { return n.path === path; });
+        if (i < 0) return;
+        returning++;
+        if (view.model.peaks.some(function (p) { return p.anchor === i; })) keptSummit++;
+        else lost.push(view.model.nodes[i].title);
+      });
       step("a 'resolved' event warm-starts a refresh",
-        "the ten new notes are placed, the map is not redrawn from scratch: the hub barely moves",
-        view.model.counts.placed === placedBefore + 10 && moved < 0.06 * view.model.frameW,
+        "the ten new notes are placed, the map is not redrawn from scratch and not reused (the vault changed): the hub barely moves; in the same frame every note that anchored a summit before still anchors one",
+        view.model.counts.placed === placedBefore + 10 && moved < 0.06 * view.model.frameW &&
+        view.model.params.layoutReused === false && (!sameFrame || (returning > 0 && keptSummit === returning)),
         { placedBefore: placedBefore, placedAfter: view.model.counts.placed,
           hubMoved: +moved.toFixed(4), asFractionOfFrame: +(moved / view.model.frameW).toFixed(4),
-          warmStart: view.model.params.warmStart });
+          warmStart: view.model.params.warmStart, layoutReused: view.model.params.layoutReused,
+          sameFrame: sameFrame, returning: returning, kept: keptSummit, lost: lost });
+      const warmPeakCheck = onPeak();
+      step("after a warm refresh each summit's red dot is on its summit",
+        "every .tufte-map-dot-anchor circle is at the sheet position of its peak's centre (X(p.sx), Y(p.sy)) on the refreshed map",
+        warmPeakCheck.checked > 0 && warmPeakCheck.off.length === 0 &&
+        warmPeakCheck.checked === Object.keys(anchorCircles()).length,
+        { anchors: warmPeakCheck.checked, off: warmPeakCheck.off, rotated: !!view.drawModel.rotated });
 
       /* 13 — theme -------------------------------------------------------- */
       const beforeBg = view.svg.style.getPropertyValue("--tufte-map-bg");
@@ -929,20 +1079,22 @@
       const fitTall = Core.fitSheet(view.model.frameW, view.model.frameH, boxTall.w, boxTall.h);
       const tallRotated = view.rotated;
       const tallSummits = view.layout.names;
+      const tallNumerals = view.layout.unmarked;
       state.setPane(436, 470, true, 19);
       await wait(150);
       view.applyPresentation();
       view.renderSheet();
       await wait(350);
       step("the sheet turns ninety degrees exactly when turning wins",
-        "the orientation is whichever of the two fits the pane's box at the larger scale, and only when the turn is worth making (type is set horizontally, so a marginal turn costs a name the width it needs) — not rotated in a square-ish sidebar, rotated in a tall one, and the labels are placed in the space they are drawn in",
+        "the orientation is whichever of the two fits the pane's box at the larger scale, and only when the turn is worth making (type is set horizontally, so a marginal turn costs a name the width it needs) — not rotated in a square-ish sidebar, in a tall one exactly when the frame's own aspect beats the minimum gain (a round cloud's 1.1 frame stays upright, a 1.3 frame turns), and the labels are placed in the space they are drawn in",
         view.rotated === fitNow.rotated && tallRotated === fitTall.rotated &&
-        tallRotated === true && tallSummits === view.model.peaks.length,
+        tallRotated === (fitTall.gain > fitTall.minGain + 1e-12) &&
+        tallSummits + tallNumerals === view.model.peaks.length,
         { minGain: fitNow.minGain,
           sidebar: { box: [Math.round(boxNow.w), Math.round(boxNow.h)],
             gain: +fitNow.gain.toFixed(3), rotated: view.rotated },
           tall: { box: [Math.round(boxTall.w), Math.round(boxTall.h)],
-            gain: +fitTall.gain.toFixed(3), rotated: tallRotated, summitsNamed: tallSummits } });
+            gain: +fitTall.gain.toFixed(3), rotated: tallRotated, summitsNamed: tallSummits, numeralOnly: tallNumerals } });
 
       /* 24 — the scale continues below the old clamp ---------------------- */
       const L = view.layout;
@@ -966,13 +1118,25 @@
       /* 25 — the summits, named or numbered, never fudged ------------------ */
       const summitLabels = (L.labels || []).filter(function (l) { return l.tier === "summit"; });
       const summitFallbacks = summitLabels.filter(function (l) { return l.fallback; });
-      step("every summit is either named cleanly or left to its numeral",
-        "no summit name is placed as a fallback across its own dots: a name that cannot stand clear is replaced by the red numeral, and the details list maps the numerals to the names",
-        summitFallbacks.length === 0 &&
-        L.names + L.numeralsOnly === view.model.peaks.length,
+      // In the compact sheet every summit name hangs on a leader: count the
+      // drawn lines whose note is a non-forced summit name's.
+      const summitJoined = summitLabels.filter(function (l) { return !l.forced; });
+      const leaderNotes = new Set(Array.prototype.slice.call(view.svg.querySelectorAll(".tufte-map-leader"))
+        .map(function (el) { return el.getAttribute("data-i"); }));
+      const summitUnjoined = summitJoined.filter(function (l) {
+        return !l.leader || !leaderNotes.has(String(l.note));
+      });
+      step("every summit is either named cleanly or left to its red dot; no numerals",
+        "a name that cannot stand clear is not printed across its own dots — the hill is its red dot alone — except for the most important summits, which are printed on the least bad candidate and say so; in the compact sheet every summit name that is not forced hangs from its dot on a drawn leader; the sheet sets no numerals, and the details list still ranks the summits",
+        (!L.compact || summitUnjoined.length === 0) &&
+        summitFallbacks.every(function (l) { return l.mustName; }) &&
+        summitFallbacks.length <= C.SUMMIT_MUST_NAME &&
+        (L.labels || []).filter(function (l) { return l.tier === "numeral"; }).length === 0 &&
+        L.names + L.unmarked === view.model.peaks.length,
         { peaks: view.model.peaks.length, namesPlaced: L.names,
-          numeralsOnly: L.numeralsOnly, fallbacks: summitFallbacks.length,
-          looseNumerals: (L.labels || []).filter(function (l) { return l.tier === "numeral"; }).length,
+          dotOnly: L.unmarked, mustNameFallbacks: summitFallbacks.length,
+          compact: !!L.compact, summitLeaders: summitJoined.length - summitUnjoined.length,
+          namesWithoutLeader: summitUnjoined.map(function (l) { return l.text; }),
           summitPt: +L.summitPt.toFixed(2) });
 
       /* 26 — the text fade threshold -------------------------------------- */
@@ -1001,20 +1165,128 @@
       view.resetView();
       await wait(350);
 
-      /* 27 — the contour web thins with the same square root -------------- */
+      /* 27 — every sheet draws the reader's contour levels ---------------- */
       const drawnKinds = {};
       Array.prototype.slice.call(view.svg.querySelectorAll(".tufte-map-contours > g"))
         .forEach(function (g) {
           const k = (g.getAttribute("class") || "").replace(/.*tufte-map-contour-/, "");
           drawnKinds[k] = (drawnKinds[k] || 0) + 1;
         });
-      step("Töpfer thins the contour web as well as the names",
-        "a sheet a third of the design width draws six bands rather than twelve, and the terrain raster is quantised into the same reduced set so a band edge and its line coincide",
-        view.bands <= 6 && view.drawModel.levels.length - 1 <= 6 &&
-        view.drawModel.contours.length <= view.model.contours.length,
-        { bands: view.bands, levels: view.drawModel.levels.length,
-          modelContourSets: view.model.contours.length,
+      const wantLevels = state.plugin.settings.contourLevels;
+      step("every sheet draws the reader's contour levels, the sidebar included",
+        "the compact sheet is cut into exactly the level count the settings hold — 16 by default, the web no longer thinned by Töpfer's law — the raster and the lines from one list of edges, and the count is stamped on the sheet",
+        wantLevels === C.CONTOUR_LEVELS_DEFAULT && view.bands === wantLevels &&
+        view.drawModel.levels.length - 1 === wantLevels && view.model.levels.length - 1 === wantLevels &&
+        view.svg.getAttribute("data-levels") === String(wantLevels) &&
+        view.drawModel.contours.length <= wantLevels + 1 && view.drawModel.contours[0].kind === "coast",
+        { setting: wantLevels, bands: view.bands, levels: view.drawModel.levels.length - 1,
           drawnContourSets: view.drawModel.contours.length, drawnKinds: drawnKinds });
+
+      /* 27b — the contour sliders re-cut and re-weight, nothing else moves -- */
+      const contourState = function () {
+        const coast = view.svg.querySelector(".tufte-map-contour-coast");
+        const line = view.svg.querySelector(".tufte-map-contour-line");
+        return {
+          bands: view.bands, stamped: view.svg.getAttribute("data-levels"),
+          modelLevels: view.model.levels.length - 1,
+          sets: view.drawModel.contours.length,
+          peaks: JSON.stringify(view.model.peaks.map(function (p) { return [p.anchor, +p.sx.toFixed(6), +p.sy.toFixed(6)]; })),
+          nodes: view.model.nodes.map(function (n) { return n.x.toFixed(6) + "," + n.y.toFixed(6); }).join("|"),
+          hash: view.model.hash, reused: view.model.params.layoutReused,
+          coastW: coast ? +coast.getAttribute("stroke-width") : NaN,
+          coastA: coast ? +coast.getAttribute("stroke-opacity") : NaN,
+          lineW: line ? +line.getAttribute("stroke-width") : NaN,
+          lineA: line ? +line.getAttribute("stroke-opacity") : NaN,
+          fillA: (function () { const im = view.svg.querySelector(".tufte-map-terrain"); return im ? +im.getAttribute("opacity") : NaN; })()
+        };
+      };
+      const c0 = contourState();
+      state.plugin.settings.contourLevels = 8;
+      view.refreshFromSettings("levels");
+      await wait(350);
+      const c8 = contourState();
+      state.plugin.settings.contourWidth = 2;
+      state.plugin.settings.contourOpacity = 3;
+      state.plugin.settings.terrainOpacity = 0.15;
+      view.refreshFromSettings("contours");
+      await wait(350);
+      const cHeavy = contourState();
+      state.plugin.settings.contourLevels = C.CONTOUR_LEVELS_DEFAULT;
+      state.plugin.settings.contourWidth = 1;
+      state.plugin.settings.contourOpacity = 1;
+      state.plugin.settings.terrainOpacity = C.TERRAIN_OPACITY_DEFAULT;
+      view.refreshFromSettings("levels");
+      await wait(350);
+      const cBack = contourState();
+      step("the contour sliders re-cut the bands and re-weight the lines without a relayout",
+        "eight levels draw eight bands with the coast first and every summit and note exactly where it was; width x2 doubles every line's weight and opacity x3 triples the plain line's strength while the coast is capped at opaque; the terrain raster carries the setting's opacity (0.4 by default, 0.15 when asked); the defaults give the first sheet back",
+        c8.bands === 8 && c8.stamped === "8" && c8.sets <= 9 && c8.peaks === c0.peaks && c8.nodes === c0.nodes && c8.hash === c0.hash &&
+        Math.abs(cHeavy.coastW - 2 * c0.coastW) < 1e-3 && Math.abs(cHeavy.lineW - 2 * c0.lineW) < 1e-3 &&
+        Math.abs(cHeavy.lineA - Math.min(1, 3 * c0.lineA)) < 1e-3 && cHeavy.coastA === 1 &&
+        c0.fillA === C.TERRAIN_OPACITY_DEFAULT && cHeavy.fillA === 0.15 && cBack.fillA === C.TERRAIN_OPACITY_DEFAULT &&
+        cBack.bands === c0.bands && cBack.sets === c0.sets && cBack.peaks === c0.peaks &&
+        Math.abs(cBack.coastW - c0.coastW) < 1e-6 && Math.abs(cBack.lineA - c0.lineA) < 1e-6,
+        { before: { bands: c0.bands, sets: c0.sets, coastW: c0.coastW, coastA: c0.coastA, lineW: c0.lineW, lineA: c0.lineA, fillA: c0.fillA },
+          eight: { bands: c8.bands, stamped: c8.stamped, sets: c8.sets, peaksSame: c8.peaks === c0.peaks, nodesSame: c8.nodes === c0.nodes },
+          heavy: { coastW: cHeavy.coastW, coastA: cHeavy.coastA, lineW: cHeavy.lineW, lineA: cHeavy.lineA, fillA: cHeavy.fillA },
+          back: { bands: cBack.bands, sets: cBack.sets, coastW: cBack.coastW, lineA: cBack.lineA, fillA: cBack.fillA } });
+
+      /* 27c — the levels slider moved while a layout is computing --------- */
+      // The count is read when a compute starts; a slider moved before it
+      // finishes re-cuts the old model, and the new one must be re-cut too
+      // before it is shown (recompute), or the sheet keeps the old count.
+      const inFlight = view.recompute({ reason: "vault" });
+      await wait(0);
+      const wasBusy = view.busy;
+      state.plugin.settings.contourLevels = 6;
+      view.refreshFromSettings("levels");
+      await inFlight;
+      await wait(400);
+      const cRace = contourState();
+      state.plugin.settings.contourLevels = C.CONTOUR_LEVELS_DEFAULT;
+      view.refreshFromSettings("levels");
+      await wait(350);
+      const cRaceBack = contourState();
+      step("a level count chosen while the layout is computing is the count the new map is cut to",
+        "six levels asked for during a compute are what the arriving model, the sheet and its stamp carry; the default then restores sixteen",
+        wasBusy === true && cRace.bands === 6 && cRace.stamped === "6" && cRace.modelLevels === 6 && cRace.sets <= 7 &&
+        cRaceBack.bands === C.CONTOUR_LEVELS_DEFAULT && cRaceBack.modelLevels === C.CONTOUR_LEVELS_DEFAULT,
+        { wasBusy: wasBusy, race: { bands: cRace.bands, stamped: cRace.stamped, modelLevels: cRace.modelLevels, sets: cRace.sets },
+          back: { bands: cRaceBack.bands, modelLevels: cRaceBack.modelLevels } });
+
+      /* 27d — the reader's colours ---------------------------------------- */
+      const SS = state.plugin.settings;
+      const anchorEl = function () { return view.svg.querySelector(".tufte-map-dot-anchor"); };
+      const plainDots = function () { return Array.prototype.slice.call(view.svg.querySelectorAll(".tufte-map-dot:not(.tufte-map-dot-anchor)")); };
+      const fillOf = function (el) { return el ? getComputedStyle(el).fill : ""; };
+      const opOf = function (el) { return el ? +getComputedStyle(el).opacity : NaN; };
+      const cOf = function (el) { return +(el.style.getPropertyValue("--c") || 1); };
+      const rampEnds = function () { const r = view.theme.ramp; return [r[0].slice(0, 3).join(","), r[r.length - 1].slice(0, 3).join(",")]; };
+      const col0 = { anchorFill: fillOf(anchorEl()), anchorOp: opOf(anchorEl()), plainFill: fillOf(plainDots()[0]), ends: rampEnds() };
+      SS.summitDotColor = "#008800"; SS.summitDotOpacity = 0.6;
+      SS.dotColor = "#3366cc"; SS.dotOpacity = 0.5;
+      SS.terrainLowLight = "#ddeeff"; SS.terrainHighLight = "#5522aa";
+      view.refreshFromSettings("colours");
+      await wait(350);
+      let hiDot = plainDots()[0], loDot = plainDots()[0];
+      plainDots().forEach(function (el) { if (cOf(el) > cOf(hiDot)) hiDot = el; if (cOf(el) < cOf(loDot)) loDot = el; });
+      const loFrac = C.DOT_ALPHA_LO_FRAC !== undefined ? C.DOT_ALPHA_LO_FRAC : 0.16 / 0.28;
+      const expectRest = function (c) { const hi = 0.5, lo = 0.5 * loFrac; return lo + (hi - lo) * c; };
+      const col1 = { anchorFill: fillOf(anchorEl()), anchorOp: opOf(anchorEl()), plainFill: fillOf(plainDots()[0]),
+        hiOp: opOf(hiDot), hiWant: expectRest(cOf(hiDot)), loOp: opOf(loDot), loWant: expectRest(cOf(loDot)), ends: rampEnds() };
+      SS.summitDotColor = ""; SS.summitDotOpacity = 1; SS.dotColor = ""; SS.dotOpacity = 0.28;
+      SS.terrainLowLight = ""; SS.terrainHighLight = "";
+      view.refreshFromSettings("colours");
+      await wait(350);
+      const col2 = { anchorFill: fillOf(anchorEl()), anchorOp: opOf(anchorEl()), plainFill: fillOf(plainDots()[0]), ends: rampEnds() };
+      step("the reader's colours: the terrain's two ends, the summit dots and the note dots, with their strengths",
+        "picked colours reach the sheet — the summit dot green at 0.6, the note dots blue with the most central at 0.5 and the least at a little over half of that, the climb graded from #ddeeff to #5522aa — and the resets give the theme's own back: the accent, its tint, full strength, the sage-to-ochre climb",
+        col1.anchorFill === "rgb(0, 136, 0)" && Math.abs(col1.anchorOp - 0.6) < 1e-6 && col1.plainFill === "rgb(51, 102, 204)" &&
+        Math.abs(col1.hiOp - col1.hiWant) < 2e-3 && Math.abs(col1.loOp - col1.loWant) < 2e-3 &&
+        col1.ends[0] === "221,238,255" && col1.ends[1] === "85,34,170" &&
+        col2.anchorFill === col0.anchorFill && col2.anchorOp === col0.anchorOp && col2.plainFill === col0.plainFill &&
+        col2.ends[0] === col0.ends[0] && col2.ends[1] === col0.ends[1] && col0.anchorOp === 1,
+        { before: col0, chosen: col1, back: col2 });
 
       /* 28 — the details band and its memory ------------------------------ */
       const hiddenByDefault = getComputedStyle(view.marginEl).display === "none";
@@ -1046,19 +1318,24 @@
       // tall as the pane, so no scrollbar can appear beside the sheet.
       const bandScrolls = view.marginEl.scrollHeight > view.marginEl.clientHeight &&
         view.contentEl.scrollHeight <= view.contentEl.clientHeight + 1;
+      // ...or, on a pane too short for the band to scroll inside itself, the
+      // VIEW scrolls — and the sheet is still the same width, because the
+      // scrollbar's gutter was reserved while the band was shut.
+      const tightBand = view.rootEl.classList.contains("tufte-map-band-tight");
+      const gutterReserved = view.contentEl.classList.contains("tufte-map-view-short");
       step("the details toggle hides the band by default and remembers the answer",
-        "compact opens as a map; one click on the corner brings the summits, folders and Show band beneath the sheet and the band scrolls inside itself rather than the sheet shrinking — the map keeps its size and every label its place — the choice is written to the plugin's data, and a rebuilt view comes up with the band still open",
+        "compact opens as a map; one click on the corner brings the summits, folders and Show band beneath the sheet and the band scrolls inside itself — or, on a pane too short for that, the view scrolls with its gutter already reserved — rather than the sheet shrinking: the map keeps its size and every label its place, the choice is written to the plugin's data, and a rebuilt view comes up with the band still open",
         hiddenByDefault && shown && saved === true && stillShown &&
         view.marginEl.querySelectorAll(".tufte-map-row").length > 0 &&
         sheetOpen[0] === sheetShut[0] && sheetOpen[1] === sheetShut[1] &&
         sheetRemount[0] === sheetShut[0] && sheetRemount[1] === sheetShut[1] &&
-        placedOpen === placedShut && bandScrolls,
+        placedOpen === placedShut && (bandScrolls || (tightBand && gutterReserved)),
         { hiddenByDefault: hiddenByDefault, shownAfterClick: shown,
           savedSetting: saved, afterRemount: stillShown,
           sheetShut: sheetShut, sheetOpen: sheetOpen, sheetAfterRemount: sheetRemount,
           labelsUnmoved: placedOpen === placedShut,
           bandScrollsItself: bandScrolls, bandHeightPx: view.bandHeightPx,
-          bandTight: view.rootEl.classList.contains("tufte-map-band-tight"),
+          bandTight: tightBand, gutterReserved: gutterReserved,
           bandRows: view.marginEl.querySelectorAll(".tufte-map-row").length,
           guideHidden: getComputedStyle(view.marginEl.querySelector(".tufte-map-guide")).display,
           hintShown: getComputedStyle(view.marginEl.querySelector(".tufte-map-hint")).display });
@@ -1150,9 +1427,9 @@
       const leafFont = getComputedStyle(view.containerEl).fontFamily;
       const isText = function (f) { return /et-book|Palatino|Georgia|serif/i.test(f) && !/Gill Sans/i.test(f); };
       step("the real sidebar spends its pixels on the map, not on furniture",
-        "349 x 383 of content: app.css's 12 px view-content padding taken off, 8 px side gutters, a single-row strip no taller than 36 px with no more than 6 px above it, the sheet taking what is left, nothing scrolling sideways, and the whole view set in the READING face although the leaf around it is in the interface one",
+        "349 x 383 of content: app.css's 12 px view-content padding taken off, 4 px side gutters, a single-row strip no taller than 36 px with no more than 4 px above it, the sheet taking what is left, nothing scrolling sideways, and the whole view set in the READING face although the leaf around it is in the interface one",
         view.mode === "compact" && oneRow && realStrip.height <= 36 &&
-        aboveStrip <= 6.5 && gutters <= 20 &&
+        aboveStrip <= 4.5 && gutters <= 12 &&
         parseFloat(paneCS.paddingLeft) === 0 && paneCS.overflow === "hidden" &&
         isText(sheetFont) && isText(rootFont) && isText(findFont) &&
         /Gill Sans/i.test(leafFont) &&
@@ -1192,18 +1469,17 @@
       }
       const named = (realL.labels || []).filter(function (l) { return l.tier === "summit"; })
         .map(function (l) { return l.text; });
-      const numberedOnly = (realL.labels || [])
-        .filter(function (l) { return l.tier === "numeral" && l.numeralOnly; })
-        .map(function (l) { return l.numeral; });
+      const realFallbacks = (realL.labels || []).filter(function (l) { return l.tier === "summit" && l.fallback; });
       step("the sheet the real sidebar gets is a legible map",
-        "the scale is above the floor, every summit is named or numbered, no name is a fallback across its own dots, and nothing on the sheet collides",
+        "the scale is above the floor, every summit is named or left to its dot, no name but a most-important summit's is a fallback across its own dots, no numerals, and nothing on the sheet collides",
         realL.scale > C.SCALE_FLOOR && realPairs === 0 && realCentres === 0 &&
-        realL.names + realL.numeralsOnly === view.model.peaks.length &&
-        (realL.labels || []).filter(function (l) { return l.tier === "summit" && l.fallback; }).length === 0,
+        realL.names + realL.unmarked === view.model.peaks.length &&
+        realFallbacks.every(function (l) { return l.mustName; }) &&
+        (realL.labels || []).filter(function (l) { return l.tier === "numeral"; }).length === 0,
         { sheetPt: Math.round(realL.sheetWidthPt), scale: +realL.scale.toFixed(4),
           scaleFloor: C.SCALE_FLOOR, bands: view.bands,
-          summitsNamed: realL.names, numeralOnly: realL.numeralsOnly,
-          names: named, numeralOnlyMarks: numberedOnly,
+          summitsNamed: realL.names, dotOnly: realL.unmarked, mustNameFallbacks: realFallbacks.length,
+          names: named,
           minorLabels: (realL.labels || []).filter(function (l) { return l.tier === "minor"; }).length,
           overlappingPairs: realPairs, dotCentresCovered: realCentres });
 

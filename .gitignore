@@ -16,3 +16,7 @@ __pycache__/
 # Scratch
 *.log
 tmp/
+
+# Private fixtures: real vaults' link graphs and saved layouts, used to reproduce
+# a reader's own map in the test page; they carry note titles and stay local
+dev/fixtures/private/

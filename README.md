@@ -8,11 +8,12 @@ Your vault's link graph, drawn as a contour map. Notes that link to one another 
 
 ## What it shows
 
-- **Terrain from links.** The layout comes from the link graph alone, so notes do not need any text for the map to work. Contour lines mark the density; every fourth line is an index contour.
-- **Summits.** Each hill is anchored on its most important note, drawn in red and named in small capitals. Red numerals rank the hills by height.
-- **Dots.** One dot per note, all of one size (the most important a tenth larger). Its colour runs from warm grey to red with the note's importance: its links by default, weighted as you choose, with note length and recent edits as further weights.
+- **Terrain from links.** The layout comes from the link graph alone, so notes do not need any text for the map to work. Contour lines mark the density; every fourth line is an index contour. How many levels the land climbs through (sixteen by default, on every sheet), the lines' weight and strength, and how strongly the land is coloured are settings.
+- **Summits.** Each hill is anchored on its most important note, drawn as a larger red dot on the summit and named in red italic beneath it. The details list ranks the hills by height.
+- **Dots.** One dot per note, all of one size (the most important a tenth larger), in one pale tint of the red, stronger the better connected the note; the summit dots are the full red, sized by importance within a fifth. Importance is the note's links by default, weighted as you choose, with note length and recent edits as further weights.
 - **Bridges.** Links that run from one summit's region to another's are drawn as faint hairlines. They are stronger over the water between the mountains and fainter over the land.
-- **Islets.** Groups of notes that link only to each other sit near the centre, with open water around them.
+- **Islets.** Groups of notes that link only to each other sit near the centre, with open water around them. A clump the layout puts out at sea is brought in to a channel off the coast.
+- **Colours.** The land climbs from a light sage at the coast to a pale ochre at the summits, laid over the paper at four tenths. The lowland and summit colours (for light and for dark paper), the summit dots' and the note dots' colour and opacity are yours to set; an arrow beside each returns it to the theme's.
 
 ## Using it
 
@@ -20,9 +21,9 @@ Your vault's link graph, drawn as a contour map. Notes that link to one another 
 - **Hover** a dot to see its name and its links. **Click** to open the note in a companion tab; ⌘/Ctrl-click opens a new one; ⌘/Ctrl-hover shows Obsidian's page preview. On touch, tap once to see a name and tap again to open the note.
 - **Zoom** with a pinch or ⌘/Ctrl-scroll; zooming in names more notes. Double-click to zoom in; press 0 to reset.
 - The corner toggle opens the **details**: find a note, list the summits and folders (hover to isolate, click to pin), switch bridges or all links on and off.
-- The layout is remembered and warm-started when the vault changes, so the map stays recognisable as it grows. **Redraw knowledge map from scratch** forgets it.
+- The layout is remembered and warm-started when the vault changes, so the map stays recognisable as it grows; an unchanged vault opens to the same map at once. **Redraw knowledge map from scratch** forgets it. The first open after updating lays the map out afresh once.
 
-Settings: excluded folders, where the map opens, how many notes to name, a text fade threshold (like the graph view's), dot size, the importance weights (inbound links, outbound links, note length, recent edits), links between summits, all links.
+Settings: excluded folders, where the map opens, how many notes to name, a text fade threshold (like the graph view's), dot size, contour levels, contour line width and opacity, terrain opacity, the colours (lowland, summit, summit dots, note dots, with their opacities), the importance weights (inbound links, outbound links, note length, recent edits), links between summits, all links.
 
 ## Install
 
@@ -64,6 +65,23 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- **0.3.0** (2026-09-26)
+  - Draw the map to fill its sheet: satellites reeled in
+  - Name each summit in red italic beneath a larger red dot
+  - No numerals on the sheet; the details list keeps the ranks
+  - Name the most important summits first
+  - Draw ordinary notes as a faint tint of the red
+  - Size each summit's dot by importance, within a fifth
+  - Draw each summit's dot on the summit
+  - An unchanged vault opens to the same map at once
+  - Every sidebar summit name hangs on a leader
+  - Less margin: the map fills more of the panel
+  - Contour levels, line width and line opacity as settings
+  - Sixteen contour levels by default, the sidebar included
+  - A lighter terrain: sage lowlands climbing to a pale ochre
+  - A terrain opacity setting, four tenths by default
+  - Choose the lowland, summit, summit dot and note dot colours
+  - Choose the summit dots' and note dots' opacity
 - **0.2.0** (2026-09-23)
   - Colour a dot from warm grey to red by importance
   - Draw every dot at one size, the most important a tenth larger

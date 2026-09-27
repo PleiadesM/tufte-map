@@ -206,6 +206,28 @@
       });
       return this;
     }
+    addColorPicker(cb) {
+      const el = this._input("color");
+      cb({
+        colorPickerEl: el,
+        setValue: function (v) { el.value = String(v); return this; },
+        getValue: function () { return el.value; },
+        onChange: function (fn) { el.addEventListener("input", function () { fn(el.value); }); return this; }
+      });
+      return this;
+    }
+    addExtraButton(cb) {
+      const el = this._doc.createElement("button");
+      el.className = "clickable-icon extra-setting-button";
+      this.controlEl.appendChild(el);
+      cb({
+        extraSettingsEl: el,
+        setIcon: function (name) { el.setAttribute("data-icon", name); return this; },
+        setTooltip: function (t) { el.setAttribute("aria-label", t); return this; },
+        onClick: function (fn) { el.addEventListener("click", fn); return this; }
+      });
+      return this;
+    }
   }
 
   function wrapText(el) {

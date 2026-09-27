@@ -33,27 +33,37 @@
   --tufte-map-rule: var(--tufte-rule, var(--background-modifier-border));
 
   /* The one place a dimmed element's opacity is named, so the whole sheet
-     fades by one number and the hover and the filter cannot disagree. */
+     fades by one number and the hover and the filter cannot disagree.  A
+     label, leader or bridge fades TO the number; a dot, already faint at
+     rest, fades BY it (see the dimming rules). */
   --tufte-map-dim-hot: 0.22;
   --tufte-map-dim-filter: 0.10;
   --tufte-map-fade: 120ms;
 
   /* The strength of a non-summit dot runs from the first number (the least
-     important note) to the second (the most), by its importance; a summit
-     anchor is always at full strength.  A narrow band on purpose: every dot
-     must still read as a dot, and the colour ramp already carries most of
-     the difference. */
-  --tufte-map-dot-alpha-lo: 0.66;
-  --tufte-map-dot-alpha-hi: 0.80;
+     central note) to the second (the most), by its centrality; a summit
+     anchor is always at full strength.  Faint on purpose, and never past
+     three tenths: the ordinary notes are the ground the summits stand on,
+     and at 16 to 28 per cent they read as a texture of the terrain — still
+     denser where the notes crowd, still a little stronger at a hub — while
+     only the anchors read as marks. */
+  --tufte-map-dot-alpha-lo: 0.16;
+  --tufte-map-dot-alpha-hi: 0.28;
 
-  /* ...and its colour runs by importance from a WARM grey, the theme's own
-     family (HSL 45°, 12%), for the least important note, to the map's one
-     red, the accent, for the most.  The ramp is bent (--k is importance to
-     a power above one) so the ordinary notes stay the grey ground of the
-     map and only the important few turn red; the summit anchors stay at the
-     full accent, the figure. */
-  --tufte-map-dot-lo: #a59f8c;
-  --tufte-map-dot-hi: var(--tufte-map-accent);
+  /* ...and its colour is ONE tint of the accent: the red mixed toward white
+     (about rgb(203, 115, 115) under the Tufte theme).  A grey ground was a
+     second hue on a one-red sheet; a tint keeps every note in the red's own
+     family, so the ordinary notes recede into the paper as the red's pale
+     shadow and the summits' saturated red is the figure.  Toward white on
+     dark paper too — a tint is a tint — and faded by the band above, it sits
+     back into either ground. */
+  --tufte-map-dot: color-mix(in srgb, var(--tufte-map-accent) 55%, white);
+
+  /* The reader may choose otherwise (the Colours settings): the renderer then
+     sets --tufte-map-dot, --tufte-map-dot-alpha-lo / -hi, --tufte-map-anchor
+     and --tufte-map-anchor-alpha on the sheet itself, and the rules below
+     read them through inheritance.  Nothing here changes for a reader who
+     has chosen nothing. */
 
   /* The pane's width, not the window's, decides the layout: a map in a narrow
      sidebar and a map in a wide tab are the same plugin and must not need the
@@ -700,10 +710,15 @@
   /* Every measure here is in pixels and small on purpose.  A sidebar is 349 px
      wide and 383 px tall on the machine this was built for: an em-based gutter
      took 59 px of the width and the strip and its padding 90 px of the height,
-     which is a sixth of the paper spent on margins.  The gutter is 8 px, the
-     space above the strip 6 px, and the sheet gets the rest. */
-  gap: 0.7em;
-  padding: 6px 8px 10px;
+     which is a sixth of the paper spent on margins.  The sheet in a sidebar is
+     limited by the WIDTH — the frame is wider than it is tall and the column
+     is not — so every horizontal pixel given up here is a pixel of map.  The
+     side gutter is 4 px, the least that keeps the coast's paper halo off the
+     pane's edge; the space above the strip is 4 px, below the band 6 px, and
+     the gap between strip and sheet under half a line.  The sheet gets the
+     rest. */
+  gap: 0.45em;
+  padding: 4px 4px 6px;
   /* The root IS the pane: a fixed column holding a strip, a sheet and a band.
      It fills the height rather than hugging its content, so the sheet has a
      height to be centred in and the band has a height to scroll inside. */
@@ -789,9 +804,18 @@
   overflow: auto;
 }
 
+/* ...and a pane that WOULD be that exception the moment the details opened
+   reserves the scrollbar's gutter while the band is still shut (the view
+   says so with a class, judged before the sheet is measured), so the sheet
+   is the same width with the band open or closed and no label moves.  On a
+   platform with overlay scrollbars the gutter is nothing. */
+.tufte-map-pane.tufte-map-view.tufte-map-view-compact.tufte-map-view-short {
+  scrollbar-gutter: stable;
+}
+
 /* Obsidian's own `.view-content` carries 12 px of padding on every side, at a
    specificity a single class cannot beat.  Twenty-four pixels is seven per
-   cent of a 349 px sidebar, spent on nothing; the root's own 8 px gutters are
+   cent of a 349 px sidebar, spent on nothing; the root's own 4 px gutters are
    the gutters this view wants.  Beating it needs three classes on the element
    that carries the padding, and all three are OURS — `tufte-map-pane` exists
    for no other reason than to be the third, because styling a class this
@@ -841,16 +865,21 @@
 }
 
 .tufte-map-dot {
-  /* An SVG `fill` attribute containing var() is ignored outright, so the mix
-     that puts a note on the grey-to-red ramp has to happen in CSS.  Its
-     place on the ramp arrives as --k on the circle itself. */
-  fill: color-mix(in srgb, var(--tufte-map-dot-hi) calc(var(--k, 0) * 100%), var(--tufte-map-dot-lo));
+  /* An SVG `fill` attribute containing var() is ignored outright, so the
+     colour is set here.  One tint of the red for every ordinary note; the
+     anchors below take the accent itself. */
+  fill: var(--tufte-map-dot);
   stroke: var(--tufte-map-bg);
   paint-order: stroke;
 }
 
 .tufte-map-dot-anchor {
-  fill: var(--tufte-map-accent);
+  /* The accent, or the reader's Summit dot colour; its resting strength is
+     the reader's Summit dot opacity, full unless set, named as the same
+     --tufte-map-dot-rest the hover and filter rules dim from. */
+  fill: var(--tufte-map-anchor, var(--tufte-map-accent));
+  --tufte-map-dot-rest: var(--tufte-map-anchor-alpha, 1);
+  opacity: var(--tufte-map-dot-rest);
 }
 
 /* A non-summit dot's strength follows its importance, which arrives as --c on
@@ -859,11 +888,14 @@
    faded together — and not fill-opacity: the dot is painted stroke-first with
    a paper-coloured ring, and a translucent fill alone would let that ring show
    through the fill's inner half as a pale annulus inside every dot.
-   Specificity (0,2,0): the hover and filter rules below are (0,3,0) and later,
-   so both still win over it. */
+   The resting strength is named once, as --tufte-map-dot-rest, because the
+   hover and filter rules below dim a dot FROM it rather than to an absolute
+   number (see there).  Specificity (0,2,0): the hover and filter rules below
+   are (0,3,0) and later, so both still win over it. */
 .tufte-map-dot:not(.tufte-map-dot-anchor) {
-  opacity: calc(var(--tufte-map-dot-alpha-lo) +
+  --tufte-map-dot-rest: calc(var(--tufte-map-dot-alpha-lo) +
     (var(--tufte-map-dot-alpha-hi) - var(--tufte-map-dot-alpha-lo)) * var(--c, 1));
+  opacity: var(--tufte-map-dot-rest);
 }
 
 .tufte-map-label {
@@ -872,9 +904,13 @@
   stroke-linejoin: round;
 }
 
-.tufte-map-label-summit { fill: var(--tufte-map-ink); }
-.tufte-map-label-numeral { fill: var(--tufte-map-accent); }
-.tufte-map-label-minor { fill: var(--tufte-map-muted); font-style: italic; }
+/* A summit is its note's name in the italic and the one red, set beneath the
+   dot it names; the notes around it are named in the italic too, but in the
+   faint grey, so the eye finds the red name first and reads the grey ones as
+   the hill's detail.  A summit whose name will not fit is its red dot
+   alone; the sheet sets no numerals. */
+.tufte-map-label-summit { fill: var(--tufte-map-accent); font-style: italic; }
+.tufte-map-label-minor { fill: var(--tufte-map-faint); font-style: italic; }
 
 /* The hovered note's name, set by the view beside its dot in place of a
    pop-up: a minor label's italic and paper halo, but in ink — it is the note
@@ -912,12 +948,6 @@
   transition: opacity var(--tufte-map-fade) ease-out;
 }
 
-/* A loose numeral is the mark a summit keeps when its name has moved away or
-   faded out: smaller than the name, in the same red, never faded. */
-.tufte-map-label-numeral-loose {
-  letter-spacing: 0.04em;
-}
-
 /* -- fading -------------------------------------------------------------- */
 
 /* Everything that can be dimmed transitions the one property that dims it,
@@ -932,8 +962,19 @@
 
 /* Order matters and is load-bearing.  An element that is neither lit nor kept
    matches both rules, and the filter's — the stronger statement, "this note
-   is not on the map right now" — is written second so it wins the cascade. */
-.tufte-map-has-hot .tufte-map-dot:not(.tufte-map-lit),
+   is not on the map right now" — is written second so it wins the cascade.
+
+   The dots dim RELATIVELY, by the token times their own resting strength;
+   labels, leaders and bridges dim to the token itself.  An ordinary dot
+   already rests at 16 to 28 per cent, below the hover's 22 and near the
+   filter's 10, so an absolute number would RAISE a leaf when the reader
+   hovers somewhere else.  Relative, every unlit dot fades by the same
+   fraction and keeps its place in the band.  A summit anchor's rest is its
+   Summit dot opacity, 1 unless the reader set it, so it dims from that. */
+.tufte-map-has-hot .tufte-map-dot:not(.tufte-map-lit) {
+  opacity: calc(var(--tufte-map-dot-rest, 1) * var(--tufte-map-dim-hot));
+}
+
 .tufte-map-has-hot .tufte-map-label:not(.tufte-map-lit),
 .tufte-map-has-hot .tufte-map-leader:not(.tufte-map-lit),
 .tufte-map-has-hot .tufte-map-bridge {
@@ -949,7 +990,10 @@
   opacity: 1;
 }
 
-.tufte-map-has-filter .tufte-map-dot:not(.tufte-map-keep),
+.tufte-map-has-filter .tufte-map-dot:not(.tufte-map-keep) {
+  opacity: calc(var(--tufte-map-dot-rest, 1) * var(--tufte-map-dim-filter));
+}
+
 .tufte-map-has-filter .tufte-map-label:not(.tufte-map-keep),
 .tufte-map-has-filter .tufte-map-leader:not(.tufte-map-keep),
 .tufte-map-has-filter .tufte-map-bridge:not(.tufte-map-keep) {
@@ -1002,8 +1046,4 @@
      are lifted a little rather than being dimmed to the same fraction. */
   --tufte-map-dim-hot: 0.28;
   --tufte-map-dim-filter: 0.14;
-  /* On dark paper the ground end is the dark palette's faint warm grey, which
-     sits nearer the paper; the figure end is the same accent red. */
-  --tufte-map-dot-lo: var(--tufte-faint, #908b7a);
-  --tufte-map-dot-hi: var(--tufte-map-accent);
 }

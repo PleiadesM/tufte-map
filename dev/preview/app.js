@@ -182,16 +182,59 @@
   window.TufteMapHarness = state;
 
   async function boot() {
-    say("loading the fixture…");
-    const fixture = await (await fetch("../fixtures/vault-graph.json")).json();
+    // ?fixture=<path> mounts another vault's graph (a private one under
+    // ../fixtures/private/ reproduces a reader's own map); ?data=<path> seeds
+    // the plugin's data.json — settings and the saved layout — so the map
+    // warm-starts exactly as that reader last saw it; ?pane=WxH[&side=0]
+    // [&font=19] sizes the pane BEFORE the map opens, as a real leaf would be.
+    const params = new URLSearchParams(location.search);
+    const fixturePath = params.get("fixture") || "../fixtures/vault-graph.json";
+    say("loading the fixture… " + fixturePath);
+    const fixture = await (await fetch(fixturePath)).json();
     const app = buildApp(fixture);
     state.app = app;
+    const dataPath = params.get("data");
+    if (dataPath) {
+      app.__data = await (await fetch(dataPath)).json();
+      say("seeded data.json from " + dataPath);
+    }
+    // ?settings=key:value,key:value overrides the seeded settings (numbers
+    // parsed), so a render can try a value without editing a data.json.
+    const overrides = params.get("settings");
+    if (overrides) {
+      if (!app.__data) app.__data = {};
+      if (!app.__data.settings) app.__data.settings = {};
+      overrides.split(",").forEach(function (pair) {
+        const i = pair.indexOf(":");
+        if (i < 1) return;
+        const k = pair.slice(0, i).trim(), raw = pair.slice(i + 1).trim();
+        app.__data.settings[k] = raw !== "" && !isNaN(+raw) ? +raw : raw;
+      });
+      say("settings overridden: " + overrides);
+    }
+    const pane = /^(\d+)x(\d+)$/.exec(params.get("pane") || "");
+    if (pane) setPane(+pane[1], +pane[2], params.get("side") !== "0", +(params.get("font") || 19));
+    // ?theme=dark opens the page on the dark paper before the map is drawn,
+    // so a headless render can photograph the dark sheet as the reader gets it.
+    if (params.get("theme") === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+      document.body.classList.add("theme-dark");
+      document.body.classList.remove("theme-light");
+      const modeEl = document.getElementById("mode");
+      if (modeEl) modeEl.value = "dark";
+      say("theme → dark (from the URL)");
+    }
 
     const manifest = await (await fetch(window.__TUFTE_PLUGIN + "manifest.json")).json();
     const plugin = new PluginClass(app, manifest);
     state.plugin = plugin;
     plugin.load();
     await plugin.onload();
+    // ?tab=settings opens the settings tab under the map once it has drawn,
+    // so a headless render can photograph the tab as the reader gets it.
+    if (params.get("tab") === "settings") {
+      setTimeout(function () { document.getElementById("settings").click(); }, 1500);
+    }
     say("plugin loaded — commands: " + Object.keys(app.__commands || {}).join(", "));
     say("hover-link sources: " + Object.keys(app.__hoverSources || {}).join(", "));
 
@@ -316,7 +359,8 @@
 
   function addNotes(k) {
     const app = state.app;
-    const hub = app.__fixture.files.find(function (f) { return f.basename === "Typography"; });
+    const hub = app.__fixture.files.find(function (f) { return f.basename === "Typography"; }) ||
+      app.__fixture.files[0];
     const base = state.added;
     for (let i = 0; i < k; i++) {
       const p = "Knowledge Map Samples/Typography/Harness note " + (base + i) + ".md";

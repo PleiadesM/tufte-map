@@ -9,6 +9,7 @@
 
 const assert = require("assert");
 const fs = require("fs");
+const path = require("path");
 const H = require("./harness.js");
 const { Core, PLUGIN, fixture, group, groupAsync, note, check, report } = H;
 
@@ -139,7 +140,7 @@ function auditWith(model, layout, mapPerPt) {
     return [n.x, n.y, pt(Core.markerRadiusPt(n.importance)) + pt(Core.constants.DOT_RING_LW_PT / 2)];
   });
   const L = layout.labels;
-  let overlaps = 0, touches = 0, leaderHits = 0, summitCovers = 0, summitCrowd = 0;
+  let overlaps = 0, touches = 0, leaderHits = 0, summitCovers = 0, summitCrowd = 0, forcedCrossings = 0;
   for (let a = 0; a < L.length; a++) {
     for (let b = a + 1; b < L.length; b++) {
       if (L[a].forced || L[b].forced) continue;
@@ -171,19 +172,27 @@ function auditWith(model, layout, mapPerPt) {
   }
   for (let a = 0; a < L.length; a++) {
     const s = L[a].leader;
-    if (!s) continue;
+    // A forced label's own leader is excused with the label, and so is any
+    // leader through a forced label's box (the forced box is never checked
+    // against the leaders before it) — counted apart, so a note can say so.
+    // A summit fallback's leader may cross a heavy dot, as its name may cover
+    // one, and so may a compact summit's SHORT leader, which reads as the name
+    // hanging off its dot.
+    if (!s || L[a].forced) continue;
     for (let b = 0; b < L.length; b++) {
       if (b === a) continue;
       const g = [L[b].bbox[0] - halo, L[b].bbox[1] - halo, L[b].bbox[2] + halo, L[b].bbox[3] + halo];
-      if (segBox(s, g)) leaderHits++;
+      if (segBox(s, g)) { if (L[b].forced) forcedCrossings++; else leaderHits++; }
     }
+    if (L[a].tier === "summit" && (L[a].fallback ||
+        L[a].ringPt <= Core.constants.COMPACT_SUMMIT_SHORT_LEADER_PT + 1e-9)) continue;
     for (let i = 0; i < discs.length; i++) {
       if (i === L[a].note) continue;
       if (model.nodes[i].deg < 8) continue;
       if (segDist2(s, discs[i][0], discs[i][1]) <= discs[i][2] * discs[i][2]) leaderHits++;
     }
   }
-  return { overlaps: overlaps, touches: touches, leaderHits: leaderHits,
+  return { overlaps: overlaps, touches: touches, leaderHits: leaderHits, forcedCrossings: forcedCrossings,
     summitCovers: summitCovers, summitCrowd: summitCrowd };
 }
 function segBox(s, box) {
@@ -298,7 +307,7 @@ async function main() {
     for (const t of TOPICS) {
       assert.ok(names.indexOf(t) !== -1, t + " no longer anchors a summit; peaks: " + names.join(", "));
     }
-    assert.ok(model.peaks.length <= 10, model.peaks.length + " peaks exceeds MAX_PEAKS");
+    assert.ok(model.peaks.length <= Core.constants.MAX_PEAKS, model.peaks.length + " peaks exceeds MAX_PEAKS");
     note("peaks (" + model.peaks.length + "): " + names.join(", "));
     for (const p of model.peaks) {
       const n = model.nodes[p.anchor];
@@ -394,6 +403,13 @@ async function main() {
     assert.ok(worst < model.seaLevel, "border cell at " + worst.toFixed(4) + " >= sea level");
     note("highest border cell " + worst.toFixed(5) + " < sea level " + model.seaLevel +
       " (margin used " + model.marginUsed + ")");
+    // The blank ring is four per cent, grown two at a time when the coast
+    // touches the border; whatever the loop settled on is on that ladder.
+    assert.strictEqual(Core.constants.FRAME_MARGIN, 0.04, "the frame margin is not 0.04");
+    assert.strictEqual(Core.constants.MARGIN_STEP, 0.02, "the margin step is not 0.02");
+    const steps = (model.marginUsed - Core.constants.FRAME_MARGIN) / Core.constants.MARGIN_STEP;
+    assert.ok(model.marginUsed >= Core.constants.FRAME_MARGIN - 1e-9 && Math.abs(steps - Math.round(steps)) < 1e-6,
+      "margin used " + model.marginUsed + " is not on the 0.04 + 0.02k ladder");
 
     const sample = function (x, y) {
       const gx = x / model.frameW * (nx - 1), gy = y / model.frameH * (ny - 1);
@@ -517,6 +533,12 @@ async function main() {
     // fraction of the sheet, whatever the sheet turns out to measure.
     const limit = (0.06 / 1.4) * model.frameW;
     note("hub movement (map units, frame " + model.frameW + " wide): " + moves.join(", "));
+    // The hubs are summit anchors, drawn at their peaks (anchorPeaks), so the
+    // move above includes the peak's own move; the laid-out move is x0 / y0.
+    note("laid-out hub movement (x0/y0): " + TOPICS.map(function (t) {
+      const a = nodeByTitle(model, t), b = nodeByTitle(warm, t);
+      return t + " " + Math.hypot(a.x0 - b.x0, a.y0 - b.y0).toFixed(4);
+    }).join(", "));
     note("worst " + worst.toFixed(4) + " = " + (worst / model.frameW * 100).toFixed(2) + "% of the frame");
     assert.ok(worst < limit, "a hub moved " + worst.toFixed(4) + " >= " + limit.toFixed(4));
 
@@ -600,7 +622,7 @@ async function main() {
       const l2 = Core.placeLabels(m2, M, { sheetWidthPt: 900 });
       note("n=" + n + ": placed " + m2.counts.placed + ", isolates " + m2.counts.isolates +
         ", peaks " + m2.peaks.length + ", contours " + m2.contours.length + ", labels " + l2.labels.length);
-      assert.ok(m2.frameW >= 1.3 && m2.frameW <= 2.0, "frame aspect out of range at n=" + n);
+      assert.ok(m2.frameW >= Core.constants.FRAME_ASPECT_MIN && m2.frameW <= Core.constants.FRAME_ASPECT_MAX, "frame aspect out of range at n=" + n);
     }
     const none = await Core.computeMap(mk(40, false), {}, M, null, null);
     assert.strictEqual(none.counts.placed, 0);
@@ -750,10 +772,17 @@ async function main() {
         gap = Math.min(gap, Math.hypot(a.x - b.x, a.y - b.y));
       }
     }
-    assert.ok(gap >= Core.constants.COMPONENT_CLEARANCE_MAP_FLOOR,
-      "clearance " + gap.toFixed(4) + " < " + Core.constants.COMPONENT_CLEARANCE_MAP_FLOOR);
+    // The floor is the kernel's — so many bandwidths of the fitted cloud —
+    // and the run reports the one it used.
+    assert.ok(gap >= model.params.componentClearance,
+      "clearance " + gap.toFixed(4) + " < " + model.params.componentClearance);
+    assert.ok(model.params.componentClearance >= Core.constants.COMPONENT_CLEARANCE_MAP_MIN &&
+      model.params.componentClearance <= Core.constants.COMPONENT_CLEARANCE_MAP_FLOOR,
+      "the floor " + model.params.componentClearance + " is outside its clamp");
     note("clearance " + gap.toFixed(4) + " map units (floor " +
-      Core.constants.COMPONENT_CLEARANCE_MAP_FLOOR + ")");
+      model.params.componentClearance.toFixed(4) + " = " + Core.constants.COMPONENT_CLEARANCE_SIGMAS +
+      " bandwidths, clamped to [" + Core.constants.COMPONENT_CLEARANCE_MAP_MIN + ", " +
+      Core.constants.COMPONENT_CLEARANCE_MAP_FLOOR + "])");
 
     // The fitted-frame area is the thing being minimised, so it had better be
     // the area the frame fit actually produces.
@@ -761,7 +790,7 @@ async function main() {
     note("cloud aspect " + aspect.toFixed(3) + " -> frame " + model.frameW +
       " (mainland alone would ask for " +
       ((bm[1] - bm[0]) / (bm[3] - bm[2])).toFixed(3) + ")");
-    assert.ok(model.frameW >= 1.3 && model.frameW <= 2.0, "frame aspect out of range");
+    assert.ok(model.frameW >= Core.constants.FRAME_ASPECT_MIN && model.frameW <= Core.constants.FRAME_ASPECT_MAX, "frame aspect out of range");
   });
 
   /* 11 ------------------------------------------------------------- */
@@ -1011,9 +1040,11 @@ async function main() {
     // The view and the settings tab exist and say who they are.
     assert.strictEqual(V.VIEW_TYPE, "tufte-map-view");
     assert.deepStrictEqual(Object.keys(V.DEFAULT_SETTINGS).sort(),
-      ["detailsCompact", "detailsFull", "dotSize", "excludeFolders", "importanceInbound",
-        "importanceLength", "importanceOutbound", "importanceRecency", "namedNotes", "openIn",
-        "showAllLinks", "showBridges", "textFadeThreshold"]);
+      ["contourLevels", "contourOpacity", "contourWidth", "detailsCompact", "detailsFull", "dotColor",
+        "dotOpacity", "dotSize", "excludeFolders", "importanceInbound", "importanceLength",
+        "importanceOutbound", "importanceRecency", "namedNotes", "openIn", "showAllLinks", "showBridges",
+        "summitDotColor", "summitDotOpacity", "terrainHighDark", "terrainHighLight", "terrainLowDark",
+        "terrainLowLight", "terrainOpacity", "textFadeThreshold"]);
     assert.strictEqual(typeof V.TufteMapView, "function");
     assert.strictEqual(typeof V.TufteMapSettingTab, "function");
     note("view type '" + V.VIEW_TYPE + "'; settings " +
@@ -1240,7 +1271,9 @@ async function main() {
       for (const k in e.attrs) attrs.push(k + "=" + String(e.attrs[k]));
       for (const k in e.styles) attrs.push("style:" + k + "=" + String(e.styles[k]));
     }
-    assert.ok(texts.some(function (t) { return t.indexOf("<IMG SRC=X") !== -1; }),
+    // The name is set as the note wrote it — no longer in capitals — so the
+    // text node carries it verbatim.
+    assert.ok(texts.some(function (t) { return t.indexOf("<img src=x") !== -1; }),
       "the summit name never reached the sheet at all");
     for (const v of attrs) {
       assert.ok(v.indexOf("<img") === -1 && v.indexOf("<IMG") === -1 && v.indexOf("onerror") === -1,
@@ -1314,9 +1347,17 @@ async function main() {
         return e.name === "circle" && /tufte-map-dot/.test(e.attrs["class"] || "");
       });
       const biggest = model.nodes.reduce(function (a, b) { return b.importance > a.importance ? b : a; });
-      const want = +(Core.markerRadiusPt(biggest.importance) * s).toFixed(3);
+      // The most important note anchors a summit, and a summit's anchor is
+      // drawn at SUMMIT_DOT_SCALE times the ladder's top, up to a fifth larger
+      // by its rank among the summits: drawnRadiusPt is the one place that
+      // says so, for the renderer, the placer and this audit.
+      const want = +(Core.drawnRadiusPt(biggest, s, Core.dotSizing(model, s, w, false)).toFixed(3));
       assert.ok(dots.some(function (d) { return +d.attrs.r === want; }),
         w + "pt: no dot is drawn at the scaled radius " + want);
+      const plain = model.nodes.find(function (n) { return n.summit === null; });
+      const wantPlain = +(Core.markerRadiusPt(plain.importance) * s).toFixed(3);
+      assert.ok(dots.some(function (d) { return +d.attrs.r === wantPlain; }),
+        w + "pt: no ordinary dot is drawn at the scaled radius " + wantPlain);
       const coast = findAll(host, function (e) {
         return e.name === "g" && (e.attrs["class"] || "").indexOf("tufte-map-contour-coast") !== -1;
       })[0];
@@ -1393,27 +1434,8 @@ async function main() {
     note("fade at 312 pt: minor " + tiers.minor.toFixed(3) + ", names " + tiers.name.toFixed(3) +
       "; at 2.5x: minor " + Core.labelTiers(sidebarPt * 2.5, 0).minor.toFixed(3));
 
-    /* -- the contour web ------------------------------------------------ */
-    assert.strictEqual(Core.contourBands(C.REFERENCE_SHEET_PT), C.TERRAIN_BANDS,
-      "the design sheet lost bands");
-    assert.strictEqual(Core.contourBands(300), 6, "a 300 pt sheet does not draw six bands");
-    assert.ok(Core.contourBands(60) >= 4, "the band count fell below its floor");
-    const full = Core.terrainLevels(C.SEA_LEVEL, C.TERRAIN_BANDS);
-    const six = Core.reduceLevels(full, 6);
-    assert.strictEqual(six.length, 7, "six bands are not seven edges");
-    for (const v of six) {
-      assert.ok(full.some(function (u) { return Math.abs(u - v) < 1e-12; }),
-        "a reduced level is not one of the model's own");
-    }
-    const sets = full.map(function (lv, i) {
-      return { level: lv, kind: i === 0 ? "coast" : "line", rings: [] };
-    });
-    const cut = Core.reduceContours(sets, six);
-    assert.strictEqual(cut.length, 7, "the contour sets do not follow the levels");
-    assert.strictEqual(cut[0].kind, "coast", "the coast stopped being the coast");
-    assert.strictEqual(cut[3].kind, "index", "an index contour is not every third line");
-    note("bands: 864pt→" + Core.contourBands(864) + ", 400pt→" + Core.contourBands(400) +
-      ", 312pt→" + Core.contourBands(312) + ", 200pt→" + Core.contourBands(200));
+    // The contour web is no longer thinned with the sheet: the level count
+    // is the reader's (group 26).
 
     /* -- the orientation ------------------------------------------------ */
     const F = model.frameW;
@@ -1424,19 +1446,25 @@ async function main() {
         "the rotation does not round-trip at " + p);
     }
     // Turning wins in a tall box and loses in a wide one, and the rule is the
-    // one the view uses: whichever fits at the larger scale.
-    assert.strictEqual(Core.fitSheet(F, 1, 1000, 300).rotated, false, "a wide box turned");
-    assert.strictEqual(Core.fitSheet(F, 1, 280, 700).rotated, true, "a tall box did not turn");
-    const tall = Core.fitSheet(F, 1, 280, 700);
-    // The gain is bounded by the frame's own aspect (turning a 1.3-wide sheet
-    // can win at most 1.3x), so it is checked against the arithmetic rather
-    // than a fixed number: the islet packing moved the fixture's frame from
-    // 1.7 to 1.3 and a fixed "half again" stopped being reachable.
-    const expectGain = Math.min(280, 700 / F) / Math.min(280 / F, 700);
+    // one the view uses: whichever fits at the larger scale — by enough.  The
+    // gain is bounded by the frame's own aspect (turning a 1.3-wide sheet can
+    // win at most 1.3x), so the turn is exercised on a 1.3 frame: the
+    // fixture's own frame is now 1.1 or 1.2, a gain under the 1.15 the turn
+    // has to be worth, and a round sheet that stays upright in a sidebar is
+    // the rule working, not the turn failing.
+    const FT = 1.3;
+    assert.strictEqual(Core.fitSheet(FT, 1, 1000, 300).rotated, false, "a wide box turned");
+    assert.strictEqual(Core.fitSheet(FT, 1, 280, 700).rotated, true, "a tall box did not turn");
+    const tall = Core.fitSheet(FT, 1, 280, 700);
+    const expectGain = Math.min(280, 700 / FT) / Math.min(280 / FT, 700);
     assert.ok(Math.abs(tall.gain - expectGain) < 1e-9 && tall.gain > 1.2,
       "the tall box gained " + tall.gain + ", expected " + expectGain);
     assert.ok(Math.abs(tall.widthPx - 280) < 1e-9 && tall.heightPx <= 700 + 1e-9,
       "the fitted sheet does not fit its box");
+    // ...and the fixture's own frame, whatever it is, turns only when the
+    // arithmetic says it is worth it.
+    const own = Core.fitSheet(F, 1, 280, 700);
+    assert.strictEqual(own.rotated, own.gain > own.minGain, "the fixture's frame turned against the rule");
     const rot = Core.rotateModel(model);
     assert.strictEqual(rot.frameW, model.frameH, "the rotated frame is not the old height");
     assert.strictEqual(rot.frameH, model.frameW, "the rotated frame is not the old width");
@@ -1466,11 +1494,16 @@ async function main() {
     for (const w of [150, 220, 312, 420, 560]) {
       const L = Core.placeLabels(model, M, { sheetWidthPt: w, compact: true, maxMinor: 30 });
       const summits = L.labels.filter(function (l) { return l.tier === "summit"; });
-      const numerals = L.labels.filter(function (l) { return l.tier === "numeral"; });
-      assert.strictEqual(summits.filter(function (l) { return l.fallback; }).length, 0,
+      assert.strictEqual(L.labels.filter(function (l) { return l.tier === "numeral"; }).length, 0,
+        w + "pt: the sheet set a numeral");
+      // Only one of the SUMMIT_MUST_NAME most important summits may be printed
+      // across its own dots, and only when nothing on its ladder was clean.
+      const fallbacks = summits.filter(function (l) { return l.fallback; });
+      assert.ok(fallbacks.every(function (l) { return l.mustName; }),
         w + "pt: a compact summit name was printed over its own dots");
-      assert.strictEqual(L.names + L.numeralsOnly, model.peaks.length,
-        w + "pt: a summit is neither named nor numbered");
+      assert.ok(fallbacks.length <= C.SUMMIT_MUST_NAME, w + "pt: too many fallback names");
+      assert.strictEqual(L.names + L.unmarked, model.peaks.length,
+        w + "pt: a summit is neither named nor left to its dot");
       for (const l of summits) {
         assert.strictEqual(l.numeral, null, w + "pt: a compact summit set its numeral inline");
         assert.ok(l.sizePt >= C.COMPACT_TYPE_MIN_PT - 1e-9,
@@ -1496,13 +1529,59 @@ async function main() {
         if (law <= C.DOT_MIN_RADIUS_PT) continue;
         assert.ok(Math.abs(rs[i] - law) < 1e-9, w + "pt: the flat ladder broke between the floor and the ceiling");
       }
+      // Every compact summit name hangs from its dot on a leader, on every
+      // rung of the compact ladder from its first (the short-leader rung).
+      // The near end sits at the drawn dot's edge (plus the summit pad), the
+      // far end on the label box, and the audit — which recomputes the
+      // geometry — finds nothing a leader crosses.  (Measured against the
+      // ladder that started at 0: names 6/6/6/6/6 at 150–560 pt before and
+      // after; leaders 1/4/6/5/4 before, 6/6/6/6/6 after.)
+      const eps = 1e-9;
+      for (const l of summits) {
+        if (l.forced) continue;
+        assert.ok(l.ringPt >= C.COMPACT_SUMMIT_SHORT_LEADER_PT - 1e-9,
+          w + "pt: '" + l.text + "' sits at " + l.ringPt + " pt, inside the first rung");
+        assert.ok(Array.isArray(l.leader), w + "pt: compact summit name '" + l.text + "' has no leader");
+        const sg = l.leader, b = l.bbox;
+        const onEdge = function (x, y) {
+          const inX = x >= b[0] - eps && x <= b[2] + eps, inY = y >= b[1] - eps && y <= b[3] + eps;
+          return inX && inY && (Math.abs(x - b[0]) < eps || Math.abs(x - b[2]) < eps ||
+            Math.abs(y - b[1]) < eps || Math.abs(y - b[3]) < eps);
+        };
+        assert.ok(onEdge(sg[2], sg[3]), w + "pt: the leader of '" + l.text + "' does not end on its label box");
+        const node = model.nodes[l.note];
+        const r = Core.drawnRadiusPt(node, L.scale, L.dots) * L.mapPerPt;
+        const rPad = r + C.SUMMIT_DOT_PAD_PT * L.scale * L.mapPerPt;
+        const d0 = Math.hypot(sg[0] - l.anchor[0], sg[1] - l.anchor[1]);
+        assert.ok(d0 >= r - 1e-9 && d0 <= rPad + 1e-9,
+          w + "pt: the leader of '" + l.text + "' starts " + d0.toExponential(3) +
+          " from its dot's centre, not at its edge (" + r.toExponential(3) + "–" + rPad.toExponential(3) + ")");
+        // ...and it points AWAY from the dot, toward the name.
+        const far = Math.hypot(sg[2] - l.anchor[0], sg[3] - l.anchor[1]);
+        assert.ok(far > d0, w + "pt: the leader of '" + l.text + "' runs back into its dot");
+      }
+      const ca = auditWith(model, L, L.mapPerPt);
+      assert.strictEqual(ca.leaderHits, 0, w + "pt: " + ca.leaderHits + " compact leader violations");
+      assert.strictEqual(ca.overlaps, 0, w + "pt: " + ca.overlaps + " compact label overlaps");
+      assert.strictEqual(ca.summitCovers, 0, w + "pt: " + ca.summitCovers + " compact summit covers");
+      const joined = summits.filter(function (l) { return l.leader; }).length;
       seen.push(w + "pt s=" + L.scale.toFixed(3) + " " + L.names + " names/" +
-        L.numeralsOnly + " numerals/" + numerals.length + " marks");
+        L.unmarked + " dot-only/" + fallbacks.length + " must-name fallbacks/" +
+        joined + " leaders/" + summits.filter(function (l) { return l.forced; }).length + " forced/" +
+        ca.forcedCrossings + " leaders through a forced name");
     }
     note("compact placement: " + seen.join(", "));
 
+    // The full sheet is unchanged: its names sit beneath their dots, attached,
+    // with no leader.
+    const wide = Core.placeLabels(model, M, { sheetWidthPt: 864, maxMinor: 30 });
+    assert.strictEqual(wide.labels.filter(function (l) { return l.tier === "summit" && l.leader; }).length, 0,
+      "864pt: a full-sheet summit name carries a leader");
+    assert.strictEqual(C.COMPACT_SUMMIT_RINGS_PT[0], C.COMPACT_SUMMIT_SHORT_LEADER_PT,
+      "the compact ladder does not start at the short-leader rung");
+
     /* -- priority -------------------------------------------------------- */
-    // Summits first, then their numerals, then islets, then minor by degree.
+    // Summits first, then islets, then minor by degree.
     // A lower tier may never be the reason a higher one moves.
     for (const w of [312, 560, 864]) {
       const bare = Core.placeLabels(model, M, { sheetWidthPt: w, compact: w < 600, maxMinor: 0 });
@@ -1518,11 +1597,7 @@ async function main() {
       const lastSummit = tiersOrder.lastIndexOf("summit");
       assert.ok(firstMinor < 0 || firstMinor > lastSummit,
         w + "pt: a minor label was placed before a summit");
-      const lastNumeral = tiersOrder.lastIndexOf("numeral");
-      assert.ok(lastNumeral < 0 || lastNumeral > lastSummit,
-        w + "pt: a numeral was placed before a summit name");
-      assert.ok(firstMinor < 0 || lastNumeral < 0 || lastNumeral < firstMinor,
-        w + "pt: a minor label was placed before a numeral");
+      assert.strictEqual(tiersOrder.indexOf("numeral"), -1, w + "pt: a numeral on the sheet");
     }
     note("priority: summit boxes are identical with 0 and with 300 minor names asked for, " +
       "at 312, 560 and 864 pt");
@@ -1709,6 +1784,7 @@ async function main() {
 
   /* 20 ------------------------------------------------------------- */
   group("20. dot centrality", function () {
+    const C = Core.constants;
     const c = Core.dotCentrality(model.nodes);
     let lo = Infinity, hi = -Infinity, anchors = 0;
     const byImp = new Map();
@@ -1756,7 +1832,54 @@ async function main() {
       "; in 10 / out 5 " + JSON.stringify(Array.from(tw)) + "; links + length " + JSON.stringify(Array.from(tm)));
     note(anchors + " anchors left out; " + (model.nodes.length - anchors) + " dots, centrality " +
       lo.toFixed(3) + "–" + hi.toFixed(3) + " over " + byImp.size + " distinct importances; opacity " +
-      (0.66 + 0.14 * lo).toFixed(3) + "–" + (0.66 + 0.14 * hi).toFixed(3));
+      (0.16 + 0.12 * lo).toFixed(3) + "–" + (0.16 + 0.12 * hi).toFixed(3));
+
+    // The anchors are sized by their rank among the summits, in the label
+    // placer's order (anchor importance, then peak index), over exactly a
+    // fifth: the first is 1.20 times the last, the rest step evenly between.
+    const ranked = model.peaks.map(function (p, i) { return i; })
+      .filter(function (i) { return model.peaks[i].anchor !== null; })
+      .sort(function (a, b) {
+        return model.nodes[model.peaks[b].anchor].importance - model.nodes[model.peaks[a].anchor].importance || a - b;
+      });
+    assert.ok(ranked.length >= 2, "the fixture has fewer than two anchored summits");
+    for (const sizing of [null, Core.dotSizing(model, 1, 864, false, 2), Core.dotSizing(model, 0.4, 300, true, 1)]) {
+      const radii = ranked.map(function (p) { return Core.drawnRadiusPt(model.nodes[model.peaks[p].anchor], 1, sizing); });
+      const ratio = Math.max.apply(null, radii) / Math.min.apply(null, radii);
+      assert.ok(ratio <= 1.20 + 1e-9 && ratio >= 1.20 - 1e-6, "the anchors do not span a fifth: " + ratio);
+      assert.strictEqual(radii[0], Math.max.apply(null, radii), "the most important summit is not the largest");
+      for (let r = 1; r < radii.length; r++) {
+        assert.ok(radii[r] <= radii[r - 1] + 1e-12, "anchor radii increase along the placer's order at rank " + r);
+      }
+      const top = Core.dotRadiusPt(1, 1, sizing);
+      assert.ok(Math.abs(radii[radii.length - 1] - top * C.SUMMIT_DOT_SCALE) < 1e-9,
+        "the least summit is not SUMMIT_DOT_SCALE times the ladder's top");
+    }
+    ranked.forEach(function (p, r) {
+      const want = 1 - r / (ranked.length - 1);
+      assert.ok(Math.abs(model.nodes[model.peaks[p].anchor].summitSize - want) < 1e-12, "summitSize off at rank " + r);
+      assert.ok(Math.abs(model.peaks[p].size - want) < 1e-12, "peak size off at rank " + r);
+    });
+    assert.strictEqual(model.nodes[model.peaks[ranked[0]].anchor].summitSize, 1, "the first summit is not 1");
+    assert.strictEqual(model.nodes[model.peaks[ranked[ranked.length - 1]].anchor].summitSize, 0, "the last summit is not 0");
+    for (const n of model.nodes) if (n.summit === null) assert.strictEqual(n.summitSize, null, n.title + " has a summitSize");
+    assert.strictEqual(C.SUMMIT_DOT_SPREAD, 0.20, "SUMMIT_DOT_SPREAD is not exported as 0.20");
+    // A lone summit is the largest a summit can be; so is an anchor from an
+    // old caller that set `summit` and nothing else.
+    const lone = { x: 0, y: 0, anchor: 0 };
+    const loneNodes = [{ importance: 0.3, summit: null, summitSize: null }, { importance: 0.9, summit: null, summitSize: null }];
+    Core.rescoreModel({ nodes: [Object.assign(loneNodes[0], { x: 0, y: 0, degIn: 1, degOut: 0, deg: 1, path: "a" }),
+      Object.assign(loneNodes[1], { x: 50, y: 50, degIn: 0, degOut: 1, deg: 1, path: "b" })], peaks: [lone] });
+    const loneAnchor = loneNodes[lone.anchor];
+    assert.strictEqual(loneAnchor.summitSize, 1, "a one-summit model's anchor is not 1");
+    assert.strictEqual(lone.size, 1, "a one-summit model's peak is not 1");
+    const old = { importance: 0.2, summit: 0 };
+    const topR = Core.dotRadiusPt(1, 1, null) * C.SUMMIT_DOT_SCALE * (1 + C.SUMMIT_DOT_SPREAD);
+    assert.ok(Math.abs(Core.drawnRadiusPt(old, 1, null) - topR) < 1e-12, "an anchor without summitSize is not drawn at t = 1");
+    const radii1 = ranked.map(function (p) { return Core.drawnRadiusPt(model.nodes[model.peaks[p].anchor], 1, null); });
+    note(ranked.length + " anchors, radius " + radii1[radii1.length - 1].toFixed(3) + "–" + radii1[0].toFixed(3) +
+      " pt at scale 1 (x" + (radii1[0] / radii1[radii1.length - 1]).toFixed(4) + "), first " +
+      model.peaks[ranked[0]].name + "; lone summit 1; bare anchor drawn at the top");
 
     // The renderer carries it as --c on non-anchor circles only.
     const doc = makeDocStub();
@@ -1775,20 +1898,46 @@ async function main() {
       } else {
         assert.strictEqual(el.styles["--c"], model.nodes[i].importance.toFixed(4), "circle " + i + " has the wrong --c");
       }
-      assert.strictEqual(el.styles["--k"],
-        Math.pow(model.nodes[i].importance, Core.constants.IMPORTANCE_RAMP_GAMMA).toFixed(4), "circle " + i + " has the wrong --k");
+      // No --k any more: the ordinary dots are one colour, and the red is the
+      // anchors' alone.
+      assert.ok(!("--k" in el.styles), "circle " + i + " still carries --k");
     }
     const css = fs.readFileSync(require("path").join(H.PLUGIN_DIR, "styles.css"), "utf8");
-    assert.ok(/--tufte-map-dot-alpha-lo:\s*0\.66;/.test(css) && /--tufte-map-dot-alpha-hi:\s*0\.80;/.test(css),
-      "styles.css does not carry the 0.66 / 0.80 tokens");
-    assert.ok(/\.tufte-map-dot:not\(\.tufte-map-dot-anchor\)\s*\{\s*opacity:/.test(css),
-      "no opacity rule for the non-anchor dots");
-    const light = /\.tufte-map-view\s*\{[\s\S]*?--tufte-map-dot-hi:\s*([^;]+);/.exec(css);
-    const dark = /\.theme-dark \.tufte-map-view\s*\{[\s\S]*?--tufte-map-dot-hi:\s*([^;]+);/.exec(css);
-    assert.ok(light && light[1].trim() === "var(--tufte-map-accent)", "light --tufte-map-dot-hi is not the accent");
-    assert.ok(dark && dark[1].trim() === "var(--tufte-map-accent)", "dark --tufte-map-dot-hi is not the accent");
+    assert.ok(/--tufte-map-dot-alpha-lo:\s*0\.16;/.test(css) && /--tufte-map-dot-alpha-hi:\s*0\.28;/.test(css),
+      "styles.css does not carry the 0.16 / 0.28 tokens");
+    assert.ok(/\.tufte-map-dot:not\(\.tufte-map-dot-anchor\)\s*\{\s*--tufte-map-dot-rest:\s*calc\(var\(--tufte-map-dot-alpha-lo\)[\s\S]*?var\(--c, 1\)\);\s*opacity:\s*var\(--tufte-map-dot-rest\);/.test(css),
+      "the non-anchor dots' rest opacity is not factored into --tufte-map-dot-rest");
+    // The tint: defined once, on the base view block, and not overridden on
+    // dark paper (a tint is red + white there too).
+    const base = /\n\.tufte-map-view\s*\{([\s\S]*?)\n\}/.exec(css);
+    const light = base && /--tufte-map-dot:\s*([^;]+);/.exec(base[1]);
+    assert.ok(light && /^color-mix\(in srgb, var\(--tufte-map-accent\) 55%, white\)$/.test(light[1].trim()),
+      "the base --tufte-map-dot is not the 55 % tint of the accent");
+    assert.strictEqual((css.match(/--tufte-map-dot:/g) || []).length, 1, "--tufte-map-dot is defined more than once");
+    const darkBlock = /\.theme-dark \.tufte-map-view\s*\{([\s\S]*?)\}/.exec(css);
+    assert.ok(darkBlock && darkBlock[1].indexOf("--tufte-map-dot") === -1, "the dark block still overrides the dot colour");
+    assert.ok(/--tufte-map-dim-hot:\s*0\.28;/.test(darkBlock[1]) && /--tufte-map-dim-filter:\s*0\.14;/.test(darkBlock[1]),
+      "the dark block lost its lifted dim tokens");
+    assert.ok(/\.tufte-map-dot\s*\{[\s\S]*?fill:\s*var\(--tufte-map-dot\);/.test(css), "the dot fill is not the one tint");
+    assert.ok(css.indexOf("--tufte-map-dot-hi") === -1 && css.indexOf("color-mix(in srgb, var(--tufte-map-dot-hi)") === -1,
+      "the grey-to-red ramp is still in the stylesheet");
+    // The dots dim relatively (rest x token), in their own rules; the shared
+    // lists keep labels, leaders and bridges absolute; cascade order kept.
+    const hotDot = /\.tufte-map-has-hot \.tufte-map-dot:not\(\.tufte-map-lit\)\s*\{\s*opacity:\s*calc\(var\(--tufte-map-dot-rest, 1\) \* var\(--tufte-map-dim-hot\)\);\s*\}/.exec(css);
+    const filtDot = /\.tufte-map-has-filter \.tufte-map-dot:not\(\.tufte-map-keep\)\s*\{\s*opacity:\s*calc\(var\(--tufte-map-dot-rest, 1\) \* var\(--tufte-map-dim-filter\)\);\s*\}/.exec(css);
+    assert.ok(hotDot, "no relative hot dim rule for the dots");
+    assert.ok(filtDot, "no relative filter dim rule for the dots");
+    const hotShared = /\.tufte-map-has-hot \.tufte-map-label:not\(\.tufte-map-lit\),[\s\S]*?\{\s*opacity:\s*var\(--tufte-map-dim-hot\);/.exec(css);
+    const filtShared = /\.tufte-map-has-filter \.tufte-map-label:not\(\.tufte-map-keep\),[\s\S]*?\{\s*opacity:\s*var\(--tufte-map-dim-filter\);/.exec(css);
+    assert.ok(hotShared && filtShared, "labels / leaders / bridges no longer dim to the absolute tokens");
+    assert.ok(!/\.tufte-map-dot:not\(\.tufte-map-(lit|keep)\),/.test(css), "a dot is still in a shared dim list");
+    const lit = css.indexOf(".tufte-map-has-hot .tufte-map-dot.tufte-map-lit {");
+    const keepLit = css.indexOf(".tufte-map-has-filter .tufte-map-dot.tufte-map-keep.tufte-map-lit");
+    assert.ok(hotDot.index < lit && lit < filtDot.index && filtDot.index < keepLit,
+      "the dimming rules are out of their load-bearing order");
     note("--c on " + (circles.length - anchors) + " circles, none on the " + anchors +
-      " anchors; --k = importance^" + Core.constants.IMPORTANCE_RAMP_GAMMA + " on all; tokens 0.66 / 0.80; dot-hi is the accent in both modes");
+      " anchors; no --k; tokens 0.16 / 0.28 via --tufte-map-dot-rest; one tint (" + light[1].trim() +
+      "), none on dark; dots dim relatively, hot before filter before keep-and-lit");
   });
 
   /* 21 ------------------------------------------------------------- */
@@ -1953,10 +2102,38 @@ async function main() {
       }
     };
     summitRefs();
+    // The anchors' sizes are re-ranked under the new weights, not carried over.
+    const sizeRank = function () {
+      const order = m.peaks.map(function (p, i) { return i; })
+        .filter(function (i) { return m.peaks[i].anchor !== null; })
+        .sort(function (a, b) {
+          return m.nodes[m.peaks[b].anchor].importance - m.nodes[m.peaks[a].anchor].importance || a - b;
+        });
+      order.forEach(function (p, r) {
+        const want = order.length > 1 ? 1 - r / (order.length - 1) : 1;
+        assert.ok(Math.abs(m.nodes[m.peaks[p].anchor].summitSize - want) < 1e-12,
+          "summitSize is stale at rank " + r + " (" + m.peaks[p].name + ")");
+        assert.ok(Math.abs(m.peaks[p].size - want) < 1e-12, "peak size is stale at rank " + r);
+      });
+      for (const n of m.nodes) if (n.summit === null) assert.strictEqual(n.summitSize, null, "a stale summitSize on " + n.title);
+      return order;
+    };
+    const before = model.peaks.map(function (p, i) { return i; })
+      .filter(function (i) { return model.peaks[i].anchor !== null; })
+      .sort(function (a, b) {
+        return model.nodes[model.peaks[b].anchor].importance - model.nodes[model.peaks[a].anchor].importance || a - b;
+      });
+    const afterOrder = sizeRank();
+    assert.strictEqual(m.nodes[pick].summitSize, 1, "the new 1e6-byte anchor is not the largest summit");
+    assert.deepStrictEqual(m.peaks.map(function (p) { return p.size; }),
+      m.peaks.map(function (p) { return p.anchor === null ? null : m.nodes[p.anchor].summitSize; }));
+    note("rescore re-ranks the summit sizes: " + before.map(function (p) { return model.peaks[p].name; }).join(" > ") +
+      " became " + afterOrder.map(function (p) { return m.peaks[p].name; }).join(" > "));
     assert.deepStrictEqual(m.importance, { inbound: 0, outbound: 0, length: 10, recency: 0 });
     const renamed = m.peaks[tp].name;
     Core.rescoreModel(m, Core.DEFAULT_IMPORTANCE);
     summitRefs();
+    sizeRank();
     assert.deepStrictEqual(m.peaks.map(function (p) { return p.name; }).sort(), TOPICS.slice().sort(),
       "the defaults did not restore the six hub anchors");
     note("rescore by length: Typography's summit -> '" + renamed + "', peaks unmoved, counts sum 505; defaults restore " +
@@ -1993,7 +2170,9 @@ async function main() {
     try {
       const p = Object.create(H.plugin.prototype);
       const calls = [];
-      p.eachView = function (fn) { fn({ refreshFromSettings: function (w) { calls.push(w); } }); };
+      p.eachView = function (fn) {
+        fn({ refreshFromSettings: function (w) { calls.push(w); }, reband: function () { calls.push("reband"); } });
+      };
       const settle = function () { return new Promise(function (r) { setTimeout(r, 550); }); };
       p.debounceViews("importance"); p.debounceViews("names"); p.debounceViews("links");
       await settle();
@@ -2006,10 +2185,1002 @@ async function main() {
       p.debounceViews("names");
       await settle();
       assert.deepStrictEqual(calls, ["names"], "names alone came out as " + JSON.stringify(calls));
-      note("debounceViews collects: importance + names + links -> importance, links; names + recompute + importance -> recompute; names alone -> names");
+      // The contour kinds: a level change re-bands the model BEFORE the one
+      // render, whichever render that is, and a recompute absorbs it all.
+      calls.length = 0;
+      p.debounceViews("levels");
+      await settle();
+      assert.deepStrictEqual(calls, ["reband", "names"], "levels alone came out as " + JSON.stringify(calls));
+      calls.length = 0;
+      p.debounceViews("importance"); p.debounceViews("levels"); p.debounceViews("contours");
+      await settle();
+      assert.deepStrictEqual(calls, ["reband", "importance"], "levels + importance came out as " + JSON.stringify(calls));
+      calls.length = 0;
+      p.debounceViews("contours"); p.debounceViews("names");
+      await settle();
+      assert.deepStrictEqual(calls, ["names"], "contours + names came out as " + JSON.stringify(calls));
+      calls.length = 0;
+      p.debounceViews("levels"); p.debounceViews("recompute");
+      await settle();
+      assert.deepStrictEqual(calls, ["recompute"], "levels + recompute came out as " + JSON.stringify(calls));
+      note("debounceViews collects: importance + names + links -> importance, links; names + recompute + importance -> recompute; names alone -> names; " +
+        "levels -> reband, names; importance + levels + contours -> reband, importance; levels + recompute -> recompute");
     } finally {
       if (hadWindow === undefined) delete global.window; else global.window = hadWindow;
     }
+  });
+
+  /* 23 ------------------------------------------------------------- *
+   * Satellites: a component's own layout read as terrain, a clump out at sea
+   * split off, reeled in to one channel of the coast, and left alone once it
+   * is there.  Pure functions on a synthetic cloud — a disc of a hundred
+   * notes, a clump of eight six radii out, and one stray — so the numbers
+   * are the rule's own and not the fixture's. */
+  group("23. satellites", function () {
+    const C = Core.constants;
+    // A small seeded generator, so the cloud is the same on every run.
+    let seed = 12345;
+    const rnd = function () { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const pts = [];
+    for (let i = 0; i < 100; i++) {
+      const r = Math.sqrt(rnd()), a = rnd() * 2 * Math.PI;
+      pts.push(r * Math.cos(a), r * Math.sin(a));
+    }
+    const clump = [];
+    for (let i = 0; i < 8; i++) { clump.push(pts.length / 2); pts.push(6 + 0.15 * (rnd() - 0.5), 0.5 + 0.15 * (rnd() - 0.5)); }
+    const stray = pts.length / 2;
+    pts.push(-4, -3);
+    const near = pts.length / 2;                 // a note just off the coast: an isthmus, not a satellite
+    pts.push(1.05, 0);
+    const pos = Float64Array.from(pts);
+    const gapFrac = 0.9 * 0.12;
+    const groups = Core.splitSatellites(pos, gapFrac);
+    assert.ok(groups && groups.length === 3, "expected the mainland, the clump and the stray; got " + (groups ? groups.length : "null"));
+    assert.strictEqual(groups[0].length, 101, "the mainland should hold the disc and the near note");
+    assert.ok(groups[0].indexOf(near) !== -1, "the note just off the coast was split off");
+    assert.deepStrictEqual(groups[1].slice().sort(function (a, b) { return a - b; }), clump, "the clump is not the second group");
+    assert.deepStrictEqual(groups[2], [stray], "the stray is not the third group");
+    // A tight disc alone is one place.
+    assert.strictEqual(Core.splitSatellites(pos.slice(0, 200), gapFrac), null, "a plain disc was split");
+
+    // Reel: every satellite ends within one channel (plus the reel's quarter-
+    // channel step) of the mainland, and nearer than it started.
+    const coords = Float64Array.from(pos);
+    const nodes = []; for (let i = 0; i < pos.length / 2; i++) nodes.push({ path: "n" + i + ".md" });
+    Core.reelSatellites(coords, groups, null, nodes);
+    let lo = Infinity, hi = -Infinity;
+    for (const i of groups[0]) { lo = Math.min(lo, coords[i * 2 + 1]); hi = Math.max(hi, coords[i * 2 + 1]); }
+    const channel = 0.12 * (hi - lo);
+    const gapOf = function (g) {
+      let best = Infinity;
+      for (const a of g) for (const b of groups[0]) best = Math.min(best, Math.hypot(coords[a * 2] - coords[b * 2], coords[a * 2 + 1] - coords[b * 2 + 1]));
+      return best;
+    };
+    const gClump = gapOf(groups[1]), gStray = gapOf(groups[2]);
+    assert.ok(gClump >= channel - 1e-9 && gClump <= channel * 1.25 + 1e-9, "the clump's gap " + gClump.toFixed(3) + " is not one channel (" + channel.toFixed(3) + ")");
+    assert.ok(gStray >= channel - 1e-9 && gStray <= channel * 1.25 + 1e-9, "the stray's gap " + gStray.toFixed(3) + " is not one channel");
+    // Rigid: the clump's shape is untouched.
+    for (let a = 1; a < clump.length; a++) {
+      const dx0 = pos[clump[a] * 2] - pos[clump[0] * 2], dy0 = pos[clump[a] * 2 + 1] - pos[clump[0] * 2 + 1];
+      const dx1 = coords[clump[a] * 2] - coords[clump[0] * 2], dy1 = coords[clump[a] * 2 + 1] - coords[clump[0] * 2 + 1];
+      assert.ok(Math.abs(dx0 - dx1) < 1e-9 && Math.abs(dy0 - dy1) < 1e-9, "the clump was not moved rigidly");
+    }
+    // The mainland did not move at all.
+    for (const i of groups[0]) assert.ok(coords[i * 2] === pos[i * 2] && coords[i * 2 + 1] === pos[i * 2 + 1], "a mainland note moved");
+    // Idempotent: read the reeled cloud as terrain again and reel whatever is
+    // still apart — nothing moves.  (A reeled clump may now be joined to the
+    // coast by an isthmus at the coast level and read as mainland; that is
+    // the same answer by another road, since mainland is not reeled.)
+    const again = Core.splitSatellites(coords, gapFrac);
+    const twice = Float64Array.from(coords);
+    if (again) Core.reelSatellites(twice, again, null, nodes);
+    let moved = 0;
+    for (let i = 0; i < twice.length; i++) moved = Math.max(moved, Math.abs(twice[i] - coords[i]));
+    assert.strictEqual(moved, 0, "a second reel moved something by " + moved);
+    const stillApart = again ? again.length - 1 : 0;
+    // A returning satellite is put back where it was saved before the reel
+    // judges it: saved a hair from where it stands, one channel out, it is
+    // left exactly there.
+    const saved = {};
+    for (const i of groups[1]) saved[nodes[i].path] = [coords[i * 2] + 0.01, coords[i * 2 + 1] - 0.02];
+    const back = Float64Array.from(coords);
+    Core.reelSatellites(back, groups, saved, nodes);
+    for (const i of groups[1]) {
+      assert.ok(Math.abs(back[i * 2] - saved[nodes[i].path][0]) < 1e-9 && Math.abs(back[i * 2 + 1] - saved[nodes[i].path][1]) < 1e-9,
+        "a returning satellite was not put back where it was saved");
+    }
+    // ...and a returning satellite is reeled only from beyond the stay reach:
+    // saved half a channel farther out it stays there; saved two channels
+    // farther out it comes in to the channel.
+    const farther = function (k) {
+      const out = {};
+      for (const i of groups[1]) out[nodes[i].path] = [coords[i * 2] + k * channel, coords[i * 2 + 1]];
+      return out;
+    };
+    const gapIn = function (arr, g) {
+      let best = Infinity;
+      for (const a of g) for (const b of groups[0]) best = Math.min(best, Math.hypot(arr[a * 2] - arr[b * 2], arr[a * 2 + 1] - arr[b * 2 + 1]));
+      return best;
+    };
+    const stay = Float64Array.from(coords);
+    Core.reelSatellites(stay, groups, farther(0.5), nodes);
+    for (const i of groups[1]) {
+      assert.ok(Math.abs(stay[i * 2] - (coords[i * 2] + 0.5 * channel)) < 1e-9, "a returning satellite half a channel farther out was reeled");
+    }
+    const come = Float64Array.from(coords);
+    Core.reelSatellites(come, groups, farther(2.0), nodes);
+    const gCome = gapIn(come, groups[1]);
+    assert.ok(gCome >= channel - 1e-9 && gCome <= channel * 1.25 + 1e-9, "a returning satellite two channels farther out was not reeled to the channel: " + gCome.toFixed(3));
+
+    // The merge: a stray moored beside a clump is one satellite with it.  On a
+    // disc of a hundred notes the kernel is wide enough that the stray falls
+    // inside the clump's own region; a thousand notes make the kernel narrow
+    // enough that the flood fill reads them apart and the merge has work to do.
+    const big = [];
+    for (let i = 0; i < 1000; i++) {
+      const r = Math.sqrt(rnd()), a = rnd() * 2 * Math.PI;
+      big.push(r * Math.cos(a), r * Math.sin(a));
+    }
+    const bigClump = [];
+    for (let i = 0; i < 8; i++) { bigClump.push(big.length / 2); big.push(6 + 0.1 * (rnd() - 0.5), 0.3 + 0.1 * (rnd() - 0.5)); }
+    const bigStray = big.length / 2;
+    big.push(6.0, 0.3 + 0.3 * 0.12 * 2);           // three tenths of a channel off the clump
+    const bigPos = Float64Array.from(big);
+    const bigGroups = Core.splitSatellites(bigPos, gapFrac);
+    assert.ok(bigGroups && bigGroups.length === 2, "the clump and its stray did not merge into one satellite; groups " + (bigGroups ? bigGroups.length : "null"));
+    assert.ok(bigGroups[1].indexOf(bigStray) !== -1 && bigClump.every(function (i) { return bigGroups[1].indexOf(i) !== -1; }),
+      "the merged satellite does not hold the clump and the stray");
+    note("disc of 100 + clump of 8 at 6 radii + a stray: split into 3; reeled to " + gClump.toFixed(3) + " / " + gStray.toFixed(3) +
+      " of a " + channel.toFixed(3) + " channel; rigid; read again " + stillApart + " still apart and a second reel moves nothing; a saved position is honoured, a returning satellite half a channel farther out stays and two channels farther out comes in; a stray beside a clump on a 1,000-note disc merges into it");
+    note("recipe " + C.LAYOUT_RECIPE + " in the cache; hull pull " + C.SGD_HULL_PULL + " beyond " + C.SGD_HULL_RADIUS + " RMS radii; islet floor " +
+      C.COMPONENT_CLEARANCE_SIGMAS + " bandwidths in [" + C.COMPONENT_CLEARANCE_MAP_MIN + ", " + C.COMPONENT_CLEARANCE_MAP_FLOOR + "]");
+  });
+
+  /* 24 ------------------------------------------------------------- */
+  group("24. the summit dot on the summit", function () {
+    const R = model.params.mergeDist;
+    const snaps = [];
+    const anchorSet = new Set();
+    for (const p of model.peaks) {
+      if (p.anchor === null) continue;
+      anchorSet.add(p.anchor);
+      const n = model.nodes[p.anchor];
+      assert.ok(Number.isFinite(n.x0) && Number.isFinite(n.y0), p.name + " has no laid-out place");
+      const d = Math.hypot(n.x0 - p.x, n.y0 - p.y);
+      if (d <= R) {
+        // Drawn at the top's centre, which is within the merge radius of the
+        // highest cell (peakCentres), so the snap is at most twice it.
+        assert.ok(n.x === p.sx && n.y === p.sy, p.name + "'s anchor is not drawn at its peak's centre");
+        const ds = Math.hypot(n.x0 - p.sx, n.y0 - p.sy);
+        assert.ok(Math.abs(p.snap - ds) < 1e-12 && p.snap <= 2 * R, p.name + " snap " + p.snap + " != " + ds);
+        assert.ok(Math.hypot(p.sx - p.x, p.sy - p.y) <= R, p.name + "'s centre is off its hill");
+        snaps.push(p.snap);
+      } else {
+        assert.ok(n.x === n.x0 && n.y === n.y0 && p.snap === 0, p.name + ": a fallback anchor beyond the radius was moved");
+      }
+    }
+    for (let i = 0; i < model.nodes.length; i++) {
+      if (anchorSet.has(i)) continue;
+      const n = model.nodes[i];
+      assert.ok(n.x === n.x0 && n.y === n.y0, n.title + " is not an anchor but was moved");
+    }
+    assert.strictEqual(model.peaks.reduce(function (s, p) { return s + p.count; }, 0), model.counts.placed, "counts do not sum to the placed notes");
+    assert.ok(Math.abs(model.params.summitSnapMax - Math.max.apply(null, snaps.concat([0]))) < 1e-12, "summitSnapMax disagrees");
+    note("snap distances (map units): " + snaps.map(function (d) { return d.toFixed(4); }).join(", ") +
+      "; max " + Math.max.apply(null, snaps).toFixed(4) + ", mean " +
+      (snaps.reduce(function (s, d) { return s + d; }, 0) / snaps.length).toFixed(4) + " (radius " + R + ")");
+    // Group 2's hash covers the drawn x / y, so the snap is inside determinism.
+    assert.strictEqual(hashModel(model), hashModel(modelB), "the snapped positions are not deterministic");
+
+    // A rotated copy turns the laid-out place with the drawn one.
+    const rot = Core.rotateModel(model);
+    const F = model.frameW;
+    for (let i = 0; i < model.nodes.length; i++) {
+      const a = model.nodes[i], b = rot.nodes[i];
+      assert.ok(b.x === a.y && b.y === F - a.x && b.x0 === a.y0 && b.y0 === F - a.x0, "rotateModel did not turn x0 / y0 with x / y");
+    }
+    for (const p of rot.peaks) {
+      if (p.anchor === null) continue;
+      const n = rot.nodes[p.anchor];
+      if (model.peaks[rot.peaks.indexOf(p)].snap > 0) assert.ok(n.x === p.sx && n.y === p.sy, "a rotated anchor left its peak's centre");
+    }
+
+    // A re-anchor puts the old anchor back and snaps the new one; the
+    // defaults give back the original picture exactly.
+    const m = Object.assign({}, model, {
+      nodes: model.nodes.map(function (n) { return Object.assign({}, n); }),
+      peaks: model.peaks.map(function (p) { return Object.assign({}, p); })
+    });
+    const picture = function (mm) {
+      return JSON.stringify([mm.nodes.map(function (n) { return [n.x, n.y, n.summit, n.summitSize, n.region]; }),
+        mm.peaks.map(function (p) { return [p.anchor, p.name, p.count, p.size, p.snap]; })]);
+    };
+    const original = picture(m);
+    const tp = m.peaks.findIndex(function (p) { return p.name === "Typography"; });
+    const P = m.peaks[tp], oldAnchor = P.anchor;
+    const pick = m.nodes.map(function (_, i) { return i; })
+      .filter(function (i) { return m.nodes[i].summit === null && Math.hypot(m.nodes[i].x0 - P.x, m.nodes[i].y0 - P.y) <= R; })
+      .sort(function (a, b) {
+        return Math.hypot(m.nodes[a].x0 - P.x, m.nodes[a].y0 - P.y) - Math.hypot(m.nodes[b].x0 - P.x, m.nodes[b].y0 - P.y);
+      }).pop();                                  // the farthest on the hill, so the snap is visible
+    const sizes = m.nodes.map(function (n) { return n.size; });
+    for (let i = 0; i < m.nodes.length; i++) m.nodes[i].size = i === pick ? 1e6 : i;
+    Core.rescoreModel(m, { inbound: 0, outbound: 0, length: 10, recency: 0 });
+    assert.strictEqual(m.peaks[tp].anchor, pick, "the largest note did not take Typography");
+    const o = m.nodes[oldAnchor], q = m.nodes[pick];
+    assert.ok(o.summit !== null || (o.x === o.x0 && o.y === o.y0), "the old anchor is not back at its laid-out place");
+    assert.ok(q.x === P.sx && q.y === P.sy, "the new anchor is not drawn at its peak's centre");
+    assert.ok(Math.abs(m.peaks[tp].snap - Math.hypot(q.x0 - P.sx, q.y0 - P.sy)) < 1e-12, "the new snap is wrong");
+    assert.strictEqual(m.peaks.reduce(function (s, p) { return s + p.count; }, 0), model.counts.placed, "rescored counts do not sum");
+    for (let i = 0; i < m.nodes.length; i++) {
+      if (m.nodes[i].summit === null) assert.ok(m.nodes[i].x === m.nodes[i].x0 && m.nodes[i].y === m.nodes[i].y0, "a non-anchor stayed off its laid-out place");
+    }
+    const newSnap = m.peaks[tp].snap;
+    for (let i = 0; i < m.nodes.length; i++) m.nodes[i].size = sizes[i];
+    Core.rescoreModel(m, Core.DEFAULT_IMPORTANCE);
+    assert.strictEqual(picture(m), original, "the defaults did not restore the original picture exactly");
+    note("rescore: " + o.title + " back at its laid-out place, " + q.title + " snapped " + newSnap.toFixed(4) +
+      " onto Typography's peak; defaults restore every position, anchor, count and snap exactly; rotateModel turns x0 / y0");
+  });
+
+  /* 25 ------------------------------------------------------------- *
+   * The map the reader left.  An unchanged vault gives back the very map it
+   * gave (the layout reused from the cache, a fixed point from the second
+   * reuse); a small edit keeps every summit and its note, and a summit's dot
+   * moves no farther than its hill does, because it sits at the CENTRE of
+   * the top (peakCentres), not at the highest cell; saved summits that are
+   * off their hill, from another frame, or junk change nothing; a re-weight
+   * and back is exact; the cache carries the summits; the peaks hold still
+   * (findPeaks's incumbents); and a cold run is untouched by all of it. */
+  await groupAsync("25. the map the reader left", async function () {
+    const C = Core.constants;
+    const R = C.PEAK_MERGE_DIST;
+    const r4 = function (v) { return Math.round(v * 1e4) / 1e4; };
+    const round = function (o) {
+      const out = {};
+      for (const k in o) out[k] = [r4(o[k][0]), r4(o[k][1])];
+      return out;
+    };
+    // A warm run exactly as the view makes one.
+    const warmFrom = function (input, m, extra) {
+      const pos = round(m.layoutPositions);
+      return Core.computeMap(input, Object.assign({
+        prevFrameW: m.frameW, prevSummits: round(m.summits), prevHash: m.hash, prevCheck: Core.layoutChecksum(pos)
+      }, extra || {}), M, pos, null);
+    };
+    const anchorPaths = function (m) {
+      return m.peaks.filter(function (p) { return p.anchor !== null; })
+        .map(function (p) { return m.nodes[p.anchor].path; }).sort();
+    };
+    const nodeDelta = function (a, b) {
+      const by = new Map(a.nodes.map(function (n) { return [n.path, n]; }));
+      let d = 0;
+      for (const n of b.nodes) {
+        const o = by.get(n.path);
+        d = Math.max(d, Math.abs(n.x - o.x), Math.abs(n.y - o.y), Math.abs(n.x0 - o.x0), Math.abs(n.y0 - o.y0));
+      }
+      return d;
+    };
+    const peakKey = function (m) {
+      return JSON.stringify(m.peaks.map(function (p) { return [p.x, p.y, p.val, p.sx, p.sy, p.anchor, p.name, p.count, p.snap]; }));
+    };
+    const nodeKey = function (m) {
+      return JSON.stringify(m.nodes.map(function (n) { return [n.path, n.x, n.y, n.x0, n.y0, n.region]; }));
+    };
+    // Each anchor's drawn move between two runs, beside its hill's (the mean
+    // laid-out move of the notes within the merge radius of its peak) and its
+    // top's (the move of its peak's highest cell, found by the anchor's path).
+    const anchorVsHill = function (a, b) {
+      const by = new Map(a.nodes.map(function (n) { return [n.path, n]; }));
+      const out = [];
+      for (const p of b.peaks) {
+        if (p.anchor === null) continue;
+        const n = b.nodes[p.anchor], o = by.get(n.path);
+        if (!o) continue;
+        let s = 0, c = 0;
+        for (const q of b.nodes) {
+          if (Math.hypot(q.x0 - p.x, q.y0 - p.y) > R) continue;
+          const oq = by.get(q.path);
+          if (!oq) continue;
+          s += Math.hypot(q.x0 - oq.x0, q.y0 - oq.y0); c++;
+        }
+        const pp = a.peaks.find(function (q) { return q.anchor !== null && a.nodes[q.anchor].path === n.path; });
+        out.push({ name: p.name, drawn: Math.hypot(n.x - o.x, n.y - o.y), hill: c ? s / c : 0,
+          top: pp ? Math.hypot(p.x - pp.x, p.y - pp.y) : 0 });
+      }
+      return out;
+    };
+    const HUB_ORDER = ["Typography", "Cartography", "Rhetoric", "Statistics", "Color", "Notebooks"];
+    const addNote = function (input, files, hubTitle, k) {
+      const hub = files.find(function (f) { return f.basename === hubTitle; });
+      const p = "Edits/New note " + k + ".md";
+      input.files.push(Object.assign({}, hub, { path: p, basename: "New note " + k }));
+      input.resolvedLinks[p] = {};
+      input.resolvedLinks[p][hub.path] = 1;
+    };
+
+    // (i) cold -> warm 1 -> 2 -> 3, nothing changed.
+    const cold = await Core.computeMap(INPUT, {}, M, null, null);
+    assert.strictEqual(cold.params.layoutReused, false, "a cold run reused a layout");
+    const w1 = await warmFrom(INPUT, cold);
+    assert.strictEqual(w1.params.layoutReused, true, "warm 1 on an unchanged vault did not reuse the layout");
+    const d1 = nodeDelta(cold, w1);
+    assert.ok(d1 <= 5e-5, "warm 1 moved a note by " + d1 + " (the cache's rounding allows 5e-5)");
+    assert.deepStrictEqual(anchorPaths(w1), anchorPaths(cold), "warm 1 changed the summits' notes");
+    let prev = w1;
+    for (let run = 2; run <= 3; run++) {
+      const w = await warmFrom(INPUT, prev);
+      assert.strictEqual(w.params.layoutReused, true, "warm " + run + " did not reuse the layout");
+      assert.strictEqual(nodeKey(w), nodeKey(prev), "warm " + run + " is not identical to warm " + (run - 1) + " (notes)");
+      assert.strictEqual(peakKey(w), peakKey(prev), "warm " + run + " is not identical to warm " + (run - 1) + " (peaks)");
+      prev = w;
+    }
+    // A graph that differs is not reused; nor is a map with a note missing.
+    const edited = { files: fx.files.slice(), resolvedLinks: JSON.parse(JSON.stringify(fx.resolvedLinks)) };
+    addNote(edited, fx.files, "Typography", 0);
+    assert.strictEqual((await warmFrom(edited, cold)).params.layoutReused, false, "a changed graph reused the layout");
+    // A cache whose hash still matches but whose positions are not what was
+    // written — a note missing, flung 50 units or to 1e300, NaN, all of them
+    // on one point — is laid out warm instead, and the warm run repairs it.
+    const honest = round(cold.layoutPositions);
+    const honestCheck = Core.layoutChecksum(honest);
+    const fromCache = function (positions, check) {
+      return Core.computeMap(INPUT, { prevFrameW: cold.frameW, prevSummits: round(cold.summits), prevHash: cold.hash, prevCheck: check },
+        M, positions, null);
+    };
+    const p7 = cold.nodes[7].path;
+    const corrupt = {
+      "a note missing": function (o) { delete o[p7]; },
+      "a note 50 units off": function (o) { o[p7] = [o[p7][0] + 50, o[p7][1]]; },
+      "a note at 1e300": function (o) { o[p7] = [1e300, o[p7][1]]; },
+      "a note at NaN": function (o) { o[p7] = [NaN, o[p7][1]]; },
+      "every note on one point": function (o) { for (const k in o) o[k] = [0.5, 0.5]; }
+    };
+    const healed = [];
+    for (const label in corrupt) {
+      const bad = JSON.parse(JSON.stringify(honest));
+      corrupt[label](bad);
+      if (label === "a note at NaN") bad[p7][0] = NaN;       // JSON turned it into null
+      const mb = await fromCache(bad, honestCheck);
+      // A map with no extent at all is no map: that one starts cold.
+      const warmWanted = label !== "every note on one point";
+      assert.ok(mb.params.layoutReused === false && mb.params.warmStart === warmWanted, label + ": the mangled cache was reused");
+      assert.ok(mb.peaks.length >= 2, label + ": the warm run did not repair the map (" + mb.peaks.length + " peaks)");
+      assert.ok(mb.nodes.every(function (n) { return [n.x, n.y, n.x0, n.y0].every(Number.isFinite); }), label + ": the repaired map is not finite");
+      healed.push(label + " (" + (warmWanted ? "warm" : "cold") + ", " + mb.peaks.length + " peaks)");
+    }
+    assert.strictEqual((await fromCache(honest, honestCheck)).params.layoutReused, true, "an honest cache was not reused");
+    assert.strictEqual((await fromCache(honest, "")).params.layoutReused, false, "a cache without a fingerprint was reused");
+    note("unchanged vault: warm 1 reuses the layout, within " + d1.toExponential(1) + " of cold; warm 2 and 3 identical, notes and peaks; a changed graph is laid out warm instead");
+    note("a matching hash over mangled positions is laid out warm and repaired: " + healed.join(", ") + "; an honest cache is reused, one without its fingerprint is not");
+
+    // (ii) a small edit each run: one note linking to a different hub.
+    const ed = { files: fx.files.slice(), resolvedLinks: JSON.parse(JSON.stringify(fx.resolvedLinks)) };
+    let em = await Core.computeMap(ed, {}, M, null, null);
+    const edRuns = [];
+    for (let run = 1; run <= 4; run++) {
+      addNote(ed, fx.files, HUB_ORDER[(run - 1) % HUB_ORDER.length], run);
+      const w = await warmFrom(ed, em);
+      assert.strictEqual(w.params.layoutReused, false, "an edited vault reused the layout");
+      assert.strictEqual(w.peaks.length, em.peaks.length, "edit " + run + " changed the number of summits");
+      assert.deepStrictEqual(anchorPaths(w), anchorPaths(em), "edit " + run + " changed a summit's note");
+      // A summit's dot moves no more than the notes around it moved (plus a
+      // hundredth and a half) or than its top itself moved, whichever is
+      // more, and never more than 5 % of the frame.
+      const av = anchorVsHill(em, w);
+      for (const a of av) {
+        assert.ok(a.drawn <= Math.max(a.hill + 0.015, a.top) + 1e-12 && a.drawn <= 0.05,
+          "edit " + run + ": " + a.name + "'s dot moved " + a.drawn.toFixed(4) + ", its hill " + a.hill.toFixed(4) +
+          ", its top " + a.top.toFixed(4));
+      }
+      edRuns.push("edit " + run + ": " + av.map(function (a) {
+        return a.name + " " + a.drawn.toFixed(4) + "/" + a.hill.toFixed(4) + "/" + a.top.toFixed(4);
+      }).join(", "));
+      em = w;
+    }
+    note("one note added per run: every summit kept its note; dot move / hill drift / top move per anchor — " + edRuns.join("; "));
+
+    // (iii) the centre of a top, on constructed terrain (frame 1 x 1, 301
+    // cells a side, sea level 0.1 so one band is 0.075).
+    const hillGrid = function (bumps) {
+      const nx = 301, ny = 301, z = new Float32Array(nx * ny);
+      for (let r = 0; r < ny; r++) {
+        for (let c = 0; c < nx; c++) {
+          let v = 0;
+          for (const b of bumps) v += b[2] * Math.exp(-((c / 300 - b[0]) ** 2 + (r / 300 - b[1]) ** 2) / (2 * b[3] * b[3]));
+          z[r * nx + c] = v;
+        }
+      }
+      return { nx: nx, ny: ny, z: z };
+    };
+    const argmaxIn = function (g, x0, x1) {
+      let best = -1, bv = -Infinity;
+      for (let r = 0; r < g.ny; r++) {
+        for (let c = Math.ceil(x0 * 300); c <= Math.floor(x1 * 300); c++) {
+          if (g.z[r * g.nx + c] > bv) { bv = g.z[r * g.nx + c]; best = r * g.nx + c; }
+        }
+      }
+      return { x: (best % g.nx) / 300, y: Math.floor(best / g.nx) / 300, val: bv };
+    };
+    const zAt = function (g, x, y) { return g.z[Math.round(y * 300) * g.nx + Math.round(x * 300)]; };
+    const cell = 1 / 300, band = (1 - 0.1) / C.TENT_BANDS;
+    const gSym = hillGrid([[0.5, 0.5, 1, 0.05]]);
+    const pSym = [argmaxIn(gSym, 0, 1)];
+    Core.peakCentres(gSym, 1, pSym, 0.1);
+    const offSym = Math.hypot(pSym[0].sx - pSym[0].x, pSym[0].sy - pSym[0].y);
+    assert.ok(offSym <= cell, "a symmetric hill's centre is " + offSym + " off its top");
+    // A top steep on the west and gentle on the east: sigma 0.02 one side of
+    // x = 0.5, 0.06 the other.
+    const gSkew = (function () {
+      const nx = 301, z = new Float32Array(nx * nx);
+      for (let r = 0; r < nx; r++) {
+        for (let c = 0; c < nx; c++) {
+          const dxs = c / 300 - 0.5, sx = dxs < 0 ? 0.02 : 0.06;
+          z[r * nx + c] = Math.exp(-(dxs * dxs) / (2 * sx * sx) - ((r / 300 - 0.5) ** 2) / (2 * 0.04 * 0.04));
+        }
+      }
+      return { nx: nx, ny: nx, z: z };
+    })();
+    const pSkew = [argmaxIn(gSkew, 0, 1)];
+    Core.peakCentres(gSkew, 1, pSkew, 0.1);
+    const q = pSkew[0];
+    assert.ok(q.sx > q.x + cell, "a top with a shoulder has its centre on the highest cell, not towards the shoulder");
+    assert.ok(zAt(gSkew, q.sx, q.sy) >= q.val - band && Math.hypot(q.sx - q.x, q.sy - q.y) <= R,
+      "a skewed top's centre left the one-band top or the merge radius");
+    const gTwin = hillGrid([[0.435, 0.5, 1, 0.06], [0.565, 0.5, 0.97, 0.06]]);
+    const pTwin = [argmaxIn(gTwin, 0, 0.5), argmaxIn(gTwin, 0.5, 1)];
+    const saddle = zAt(gTwin, 0.5, 0.5);
+    Core.peakCentres(gTwin, 1, pTwin, 0.1);
+    assert.ok(saddle > pTwin[1].val - band, "the saddle is not above the lower top's one-band floor: the test proves nothing");
+    const mid = (pTwin[0].x + pTwin[1].x) / 2;
+    assert.ok(pTwin[0].x < 0.5 && pTwin[1].x > 0.5, "the twin tops are not two tops");
+    assert.ok(pTwin[0].sx < mid && pTwin[1].sx > mid, "a high saddle pulled a centre across the midline: " + pTwin[0].sx + ", " + pTwin[1].sx);
+    // Continuity: a shoulder raised in small steps across the one-band floor
+    // moves the centre by less than a cell a step.
+    let worstStep = 0, prevC = null, crossed = false;
+    for (let k = 0; k <= 30; k++) {
+      const a = 0.70 + 0.005 * k;
+      const gs = hillGrid([[0.5, 0.5, 1, 0.03], [0.56, 0.5, a, 0.015]]);
+      const pc = [argmaxIn(gs, 0, 1)];
+      Core.peakCentres(gs, 1, pc, 0.1);
+      if (zAt(gs, 0.56, 0.5) > pc[0].val - band) crossed = true;
+      if (prevC) worstStep = Math.max(worstStep, Math.hypot(pc[0].sx - prevC.sx, pc[0].sy - prevC.sy));
+      prevC = pc[0];
+    }
+    assert.ok(crossed, "the shoulder never crossed the floor: the continuity test proves nothing");
+    assert.ok(worstStep < cell, "a shoulder crossing the floor moved the centre " + (worstStep / cell).toFixed(2) + " cells in one step");
+    note("peakCentres: symmetric hill " + (offSym / cell).toFixed(2) + " cells off its top; a shoulder raised across the floor in 31 steps moves the centre at most " +
+      (worstStep / cell).toFixed(2) + " cells a step; a shouldered top's centre " +
+      ((q.sx - q.x) / cell).toFixed(1) + " cells towards the shoulder, inside the top band; two tops over a saddle at " + saddle.toFixed(3) +
+      " (tops " + pTwin[0].val.toFixed(3) + " / " + pTwin[1].val.toFixed(3) + ") keep their centres at x " +
+      pTwin[0].sx.toFixed(3) + " / " + pTwin[1].sx.toFixed(3) + " either side of " + mid.toFixed(3));
+
+    // (iv) saved summits, on anchorPeaks itself: one peak at (0.5, 0.5); A
+    // on the hill, B the more important note just off it.
+    const nodesAB = function () {
+      return [{ path: "A.md", title: "A", importance: 0.5, deg: 1 }, { path: "B.md", title: "B", importance: 0.9, deg: 1 }];
+    };
+    const pk = function () { return [{ x: 0.5, y: 0.5, val: 1, sx: 0.505, sy: 0.5 }]; };
+    const runAB = function (bDist, saved) {
+      const nodes = nodesAB(), peaks = pk();
+      const coords = Float64Array.from([0.5 + 0.05, 0.5, 0.5 - bDist, 0.5]);
+      for (let k = 0; k < 2; k++) { nodes[k].x0 = coords[k * 2]; nodes[k].y0 = coords[k * 2 + 1]; }
+      Core.anchorPeaks(peaks, coords, nodes, saved);
+      return { anchor: nodes[peaks[0].anchor].title, at: [nodes[peaks[0].anchor].x, nodes[peaks[0].anchor].y] };
+    };
+    const onPeak = { "B.md": [0.5, 0.5] };
+    assert.strictEqual(runAB(0.16, null).anchor, "A", "cold: a note off the hill took the summit");
+    const kept = runAB(0.16, onPeak);
+    assert.ok(kept.anchor === "B" && kept.at[0] === 0.505 && kept.at[1] === 0.5, "a returning note inside the leave radius lost its summit, or was not drawn at the centre");
+    assert.strictEqual(runAB(0.18, onPeak).anchor, "A", "a returning note beyond the leave radius kept its summit");
+    assert.strictEqual(runAB(0.16, { "B.md": [0.5 + R + 0.01, 0.5] }).anchor, "A", "a saved top off every hill was believed");
+    const junk = [{ "Z.md": [0.5, 0.5] }, { "B.md": [NaN, 0.5] }, { "B.md": ["0.5", "0.5"] }, { "B.md": null }, { "B.md": [0.5] }, "nope", 7];
+    for (const j of junk) assert.strictEqual(runAB(0.16, j).anchor, "A", "junk summits " + JSON.stringify(j) + " changed the anchor");
+    // A frame of another width: the saved summits change nothing at all.
+    const noSaved = await Core.computeMap(INPUT, { prevFrameW: 5 }, M, round(cold.layoutPositions), null);
+    const otherFrame = await Core.computeMap(INPUT, { prevFrameW: 5, prevSummits: round(cold.summits) }, M, round(cold.layoutPositions), null);
+    assert.ok(otherFrame.frameW !== 5 && peakKey(otherFrame) === peakKey(noSaved) && nodeKey(otherFrame) === nodeKey(noSaved),
+      "saved summits from another frame changed the map");
+    note("saved summits: a returning note 0.16 off its peak keeps the summit, 0.18 off it does not; a saved top off every hill, " +
+      junk.length + " junk shapes and another frame change nothing");
+
+    // (v) a re-weight and back is exact; a gentle one keeps Typography.
+    const m = Object.assign({}, w1, {
+      nodes: w1.nodes.map(function (n) { return Object.assign({}, n); }),
+      peaks: w1.peaks.map(function (p) { return Object.assign({}, p); })
+    });
+    const picture = function (mm) {
+      return JSON.stringify([mm.nodes.map(function (n) { return [n.x, n.y, n.summit, n.summitSize, n.region]; }),
+        mm.peaks.map(function (p) { return [p.anchor, p.name, p.count, p.size, p.snap]; })]);
+    };
+    const original = picture(m);
+    const tIdx = m.nodes.findIndex(function (n) { return n.title === "Typography"; });
+    const tp = m.peaks.findIndex(function (p) { return p.anchor === tIdx; });
+    const P = m.peaks[tp];
+    Core.rescoreModel(m, { inbound: 10, outbound: 2, length: 0, recency: 0 });
+    assert.ok(m.peaks[tp].anchor === tIdx && m.nodes[tIdx].x === P.sx && m.nodes[tIdx].y === P.sy, "a gentle re-weight moved Typography off its summit");
+    const pick = m.nodes.map(function (_, i) { return i; })
+      .filter(function (i) { return m.nodes[i].summit === null && Math.hypot(m.nodes[i].x0 - P.x, m.nodes[i].y0 - P.y) <= R; })
+      .sort(function (a, b) {
+        return Math.hypot(m.nodes[a].x0 - P.x, m.nodes[a].y0 - P.y) - Math.hypot(m.nodes[b].x0 - P.x, m.nodes[b].y0 - P.y);
+      }).pop();
+    const sizes = m.nodes.map(function (n) { return n.size; });
+    for (let i = 0; i < m.nodes.length; i++) m.nodes[i].size = i === pick ? 1e6 : i;
+    Core.rescoreModel(m, { inbound: 0, outbound: 0, length: 10, recency: 0 });
+    assert.strictEqual(m.peaks[tp].anchor, pick, "the largest note did not take Typography's summit");
+    assert.ok(m.nodes[pick].x === P.sx && m.nodes[pick].y === P.sy, "the new anchor is not at the peak's centre");
+    const o = m.nodes[tIdx];
+    assert.ok(o.summit !== null || (o.x === o.x0 && o.y === o.y0), "Typography is not back at its laid-out place");
+    for (let i = 0; i < m.nodes.length; i++) m.nodes[i].size = sizes[i];
+    Core.rescoreModel(m, Core.DEFAULT_IMPORTANCE);
+    assert.strictEqual(picture(m), original, "the defaults did not restore the warm picture exactly");
+    note("rescore: inbound 10 / outbound 2 keeps Typography; length only hands its summit to " + m.nodes[pick].title +
+      " at the peak's centre; defaults restore every position, anchor and count exactly");
+
+    // (vi) the cache.
+    const hadWindow = global.window;
+    global.window = { setTimeout: setTimeout, clearTimeout: clearTimeout };
+    try {
+      const saves = [];
+      const pl = Object.create(H.plugin.prototype);
+      pl.saveData = function (d) { saves.push(JSON.parse(JSON.stringify(d))); return Promise.resolve(); };
+      pl.settings = Object.assign({}, H.plugin.__view.DEFAULT_SETTINGS);
+      pl.rememberLayout(w1);
+      window.clearTimeout(pl.saveTimer); pl.saveTimer = 0;
+      const keys = Object.keys(w1.summits).sort();
+      assert.ok(keys.length > 0, "the model has no summits to save");
+      assert.deepStrictEqual(Object.keys(pl.cache.summits).sort(), keys, "rememberLayout did not save every summit");
+      for (const k of keys) {
+        const pw = w1.peaks.find(function (p) { return p.anchor !== null && w1.nodes[p.anchor].path === k; });
+        assert.deepStrictEqual(w1.summits[k], [pw.x, pw.y], "a saved summit is not its peak's top");
+        assert.deepStrictEqual(pl.cache.summits[k], [r4(pw.x), r4(pw.y)], "a summit was not rounded to four places");
+      }
+      assert.strictEqual(pl.cache.hash, w1.hash, "the cache does not carry the graph's hash");
+      assert.strictEqual(pl.cache.check, Core.layoutChecksum(pl.cache.positions), "the cache does not fingerprint its positions");
+      const load = async function (cache) {
+        const qq = Object.create(H.plugin.prototype);
+        qq.loadData = function () { return Promise.resolve({ settings: {}, cache: cache }); };
+        await qq.loadState();
+        return qq.cache;
+      };
+      const good = { hash: "h", frameW: 1.1, positions: { "a.md": [0, 0] }, recipe: C.LAYOUT_RECIPE, summits: { "a.md": [0.5, 0.25] } };
+      assert.deepStrictEqual((await load(good)).summits, { "a.md": [0.5, 0.25] }, "loadState did not read the summits");
+      assert.strictEqual((await load(Object.assign({}, good, { check: "abc" }))).check, "abc", "loadState did not read the fingerprint");
+      assert.strictEqual((await load(Object.assign({}, good, { check: 7 }))).check, "", "a fingerprint that is not a string was believed");
+      const bad = [
+        [1, 2], "x", null, 7,
+        { "a.md": [0.5] }, { "a.md": ["0.5", 0.2] }, { "a.md": [NaN, 0] }, { "a.md": { 0: 1, 1: 2 } },
+        JSON.parse('{"__proto__": [0.1, 0.2]}')
+      ];
+      for (const b of bad) {
+        const c = await load(Object.assign({}, good, { summits: b }));
+        assert.deepStrictEqual(c.summits, {}, "malformed summits " + JSON.stringify(b) + " were believed");
+        assert.strictEqual(Object.getPrototypeOf(c.summits), Object.prototype, "the summits object was reparented");
+      }
+      const old = Object.assign({}, good); delete old.summits;
+      assert.deepStrictEqual((await load(old)).summits, {}, "an old cache without summits did not read {}");
+      assert.deepStrictEqual((await load(undefined)).summits, {}, "no cache did not read {}");
+      pl.openMap = function () { return Promise.resolve(null); };
+      pl.eachView = function () {};
+      await pl.redrawFromScratch();
+      assert.deepStrictEqual(pl.cache.summits, {}, "Redraw did not clear the summits");
+      assert.deepStrictEqual(saves[saves.length - 1].cache.summits, {}, "Redraw did not save the cleared summits");
+      note("cache: " + keys.length + " summit tops saved to four places beside the hash, read back, " + bad.length +
+        " malformed shapes refused, an old cache and none read {}, Redraw clears them");
+    } finally {
+      if (hadWindow === undefined) delete global.window; else global.window = hadWindow;
+    }
+
+    // (vii) the peaks hold still: findPeaks on constructed terrain.
+    const bumpGrid = function (bumps) {
+      return hillGrid(bumps.map(function (b) { return [b[0], b[1], b[2], 0.02]; }));
+    };
+    const coordsOf = function (bumps) { return Float64Array.from([].concat.apply([], bumps.map(function (b) { return [b[0], b[1]]; }))); };
+    const at = function (peaks, x, y) { return peaks.some(function (p) { return Math.hypot(p.x - x, p.y - y) < 0.005; }); };
+    const B = C.PEAK_STAY_BONUS;
+    const pair = function (vNew) { return [[0.4, 0.5, 0.8], [0.5, 0.5, vNew]]; };
+    const inc = { "a.md": [0.4, 0.5] };
+    const within = pair(0.8 * (1 + B / 2)), beyond = pair(0.8 * (1 + B * 2));
+    const coldPair = Core.findPeaks(bumpGrid(within), coordsOf(within), 1, 1, null);
+    assert.ok(coldPair.length === 1 && at(coldPair, 0.5, 0.5), "cold: the taller top did not take the pair");
+    const keptPair = Core.findPeaks(bumpGrid(within), coordsOf(within), 1, 1, inc);
+    assert.ok(keptPair.length === 1 && at(keptPair, 0.4, 0.5), "an incumbent lost to a newcomer within the bonus");
+    assert.ok(Math.abs(keptPair[0].val - 0.8) < 0.01, "the bonus leaked into val: " + keptPair[0].val);
+    const lostPair = Core.findPeaks(bumpGrid(beyond), coordsOf(beyond), 1, 1, inc);
+    assert.ok(lostPair.length === 1 && at(lostPair, 0.5, 0.5), "an incumbent held against a newcomer beyond the bonus");
+    const field = function (vIncumbent, vChallenger) {
+      const b = [];
+      for (let k = 0; b.length < C.MAX_PEAKS - 1; k++) b.push([0.1 + 0.2 * (k % 5), 0.1 + 0.2 * Math.floor(k / 5), 0.9 - 0.01 * k]);
+      b.push([0.1 + 0.2 * (11 % 5), 0.1 + 0.2 * Math.floor(11 / 5), vIncumbent]);
+      b.push([0.1 + 0.2 * (12 % 5), 0.1 + 0.2 * Math.floor(12 / 5), vChallenger]);
+      return b;
+    };
+    const incSpot = { "i.md": [0.1 + 0.2 * (11 % 5), 0.1 + 0.2 * Math.floor(11 / 5)] };
+    const f1 = field(0.5, 0.5 * (1 + B / 2));
+    const cut1 = Core.findPeaks(bumpGrid(f1), coordsOf(f1), 1, 1, incSpot);
+    assert.ok(cut1.length === C.MAX_PEAKS && at(cut1, incSpot["i.md"][0], incSpot["i.md"][1]), "the incumbent was cut by a challenger within the bonus");
+    const f2 = field(0.5, 0.5 * (1 + B * 2));
+    const cut2 = Core.findPeaks(bumpGrid(f2), coordsOf(f2), 1, 1, incSpot);
+    assert.ok(cut2.length === C.MAX_PEAKS && !at(cut2, incSpot["i.md"][0], incSpot["i.md"][1]), "the incumbent survived a challenger beyond the bonus");
+    const coldCut = Core.findPeaks(bumpGrid(f1), coordsOf(f1), 1, 1, null);
+    assert.ok(!at(coldCut, incSpot["i.md"][0], incSpot["i.md"][1]), "cold: the lower top was not cut");
+    const two = [[0.4, 0.5, 0.8], [0.53, 0.5, 0.79]];
+    assert.strictEqual(Core.findPeaks(bumpGrid(two), coordsOf(two), 1, 1, null).length, 1, "cold: tops 0.13 apart did not merge");
+    assert.strictEqual(Core.findPeaks(bumpGrid(two), coordsOf(two), 1, 1, { a: [0.4, 0.5], b: [0.53, 0.5] }).length, 2,
+      "two incumbents 0.13 apart merged");
+    const nb = [[0.4, 0.5, 0.8], [0.56, 0.5, 0.7]];
+    assert.strictEqual(Core.findPeaks(bumpGrid(nb), coordsOf(nb), 1, 1, null).length, 2, "cold: tops 0.16 apart merged");
+    assert.strictEqual(Core.findPeaks(bumpGrid(nb), coordsOf(nb), 1, 1, inc).length, 1, "a newcomer 0.16 from an incumbent stood");
+    note("findPeaks: bonus " + B + "; an incumbent holds a newcomer " + (B / 2 * 100) + " % taller a tenth away and yields to one " +
+      (B * 2 * 100) + " % taller; at MAX_PEAKS the same; incumbents 0.13 apart stay two, a newcomer 0.16 off an incumbent merges; val stays the true density");
+
+    // (viii) a cold run is untouched by saved summits and a hash.
+    const coldWith = await Core.computeMap(INPUT, { prevSummits: round(cold.summits), prevHash: cold.hash, prevFrameW: cold.frameW }, M, null, null);
+    assert.ok(peakKey(coldWith) === peakKey(cold) && nodeKey(coldWith) === nodeKey(cold) && coldWith.params.layoutReused === false,
+      "saved summits or a hash changed a cold run");
+    note("a cold run with saved summits and a hash beside it is identical to a plain cold run");
+
+    // The private vault, when it is here: both chains, measured only.
+    const PG = path.resolve(__dirname, "..", "fixtures", "private", "pleiades-graph.json");
+    const PD = path.resolve(__dirname, "..", "fixtures", "private", "pleiades-data.json");
+    if (fs.existsSync(PG) && fs.existsSync(PD)) {
+      const pg = JSON.parse(fs.readFileSync(PG, "utf8")), pd = JSON.parse(fs.readFileSync(PD, "utf8"));
+      const st = pd.settings;
+      const extra = { importance: { inbound: st.importanceInbound, outbound: st.importanceOutbound, length: st.importanceLength, recency: st.importanceRecency } };
+      const PIN = { files: pg.files.slice(), resolvedLinks: JSON.parse(JSON.stringify(pg.resolvedLinks)) };
+      const first = await Core.computeMap(PIN, Object.assign({ prevFrameW: pd.cache.frameW }, extra), M, pd.cache.positions, null);
+      // The reader's sidebar sheet (271 px pane less 4 + 4 px padding and the
+      // 15 px gutter = 248 px), measured only: the margin the coast-fit loop
+      // settled on, and the summit names and their leaders — on the map the
+      // reader has, reached through the reuse path with the saved hash,
+      // check and summits, as the live view reaches it.
+      {
+        const first = await Core.computeMap(PIN, Object.assign({ prevFrameW: pd.cache.frameW, prevHash: pd.cache.hash,
+          prevCheck: pd.cache.check, prevSummits: pd.cache.summits }, extra), M, pd.cache.positions, null);
+        const px = 248, wPt = px * Core.constants.PT_PER_CSS_PX;
+        const dPt = Math.max(px, px * first.frameH / first.frameW) * Core.constants.PT_PER_CSS_PX;
+        const sc = Core.designScale(dPt);
+        const SL = Core.placeLabels(first, M, { sheetWidthPt: wPt, designWidthPt: dPt, scale: sc, compact: true,
+          maxMinor: Core.topferBudget(st.namedNotes, dPt), tiers: Core.labelTiers(dPt, st.textFadeThreshold || 0),
+          dots: Core.dotSizing(first, sc, dPt, true, st.dotSize) });
+        const SS = SL.labels.filter(function (l) { return l.tier === "summit"; });
+        note("private vault, sidebar sheet " + wPt + " pt (" + (first.params.layoutReused ? "reused" : "laid out") +
+          ", frame " + first.frameW + "): margin used " + first.marginUsed + "; " + SL.names + " of " +
+          first.peaks.length + " summits named, " + SS.filter(function (l) { return l.leader; }).length + " on leaders, " +
+          SS.filter(function (l) { return l.fallback; }).length + " must-name fallbacks, " +
+          SS.filter(function (l) { return l.forced; }).length + " forced");
+      }
+      let pm = first;
+      const same = [];
+      for (let run = 1; run <= 3; run++) {
+        const w = await warmFrom(PIN, pm, extra);
+        same.push("warm " + run + (w.params.layoutReused ? " reused" : " laid out") +
+          (nodeKey(w) === nodeKey(pm) && peakKey(w) === peakKey(pm) ? ", identical" : ", within " + nodeDelta(pm, w).toExponential(1)));
+        pm = w;
+      }
+      note("private vault, unchanged: " + same.join("; "));
+      const hubs = ["Visual Rhetoric", "Artificial Intelligence", "Rhetoric", "Data Visualization", "P - AIMeme", "LING 5200"];
+      pm = first;
+      const eds = [];
+      for (let run = 1; run <= 4; run++) {
+        const hub = pg.files.find(function (f) { return f.basename === hubs[run - 1]; }) || pg.files[run];
+        addNote(PIN, pg.files, hub.basename, run);
+        const w = await warmFrom(PIN, pm, extra);
+        const av = anchorVsHill(pm, w);
+        let worst = av[0];
+        for (const a of av) if (a.drawn > worst.drawn) worst = a;
+        const held = w.peaks.length === pm.peaks.length && JSON.stringify(anchorPaths(w)) === JSON.stringify(anchorPaths(pm));
+        eds.push("edit " + run + ": " + (held ? "set held" : "SET CHANGED (" + pm.peaks.length + " -> " + w.peaks.length + ")") +
+          ", worst dot " + worst.name + " " + worst.drawn.toFixed(4) + " / hill " + worst.hill.toFixed(4));
+        pm = w;
+      }
+      note("private vault, one note per run: " + eds.join("; "));
+    }
+  });
+
+  /* 26 -------------------------------------------------------------- *
+   * The reader's contour levels, in the manner of topolines: the count is a
+   * setting that every sheet honours, a change re-cuts the bands without a
+   * relayout and without moving a summit, and the line sliders are plain
+   * multipliers on the design's hairline. */
+  await groupAsync("26. the reader's contour levels", async function () {
+    const C = Core.constants;
+    assert.strictEqual(C.CONTOUR_LEVELS_DEFAULT, 16, "the default level count is not 16");
+    assert.strictEqual(C.CONTOUR_LEVELS_MIN, 4);
+    assert.strictEqual(C.CONTOUR_LEVELS_MAX, 32);
+    assert.strictEqual(C.TENT_BANDS, 12, "the summit tent's band is no longer a twelfth of the climb");
+    // The sanitiser: a whole number in range, or the default.
+    for (const pair of [[undefined, 16], [NaN, 16], ["x", 16], [null, 16], [8.4, 8], [8.6, 9], [100, 32], [1, 4], ["20", 20], [16, 16]]) {
+      assert.strictEqual(Core.contourLevels(pair[0]), pair[1], "contourLevels(" + String(pair[0]) + ") gave " + Core.contourLevels(pair[0]));
+    }
+    // The fixture model was computed with no option: sixteen bands, the
+    // coast first, an index line every fourth edge.
+    assert.strictEqual(model.levels.length, 17, "the default model does not carry 17 edges");
+    assert.strictEqual(model.params.bands, 16, "params.bands is not the count drawn");
+    assert.strictEqual(model.contours[0].kind, "coast");
+    const edgeIndex = function (m, level) {
+      for (let i = 0; i < m.levels.length; i++) if (Math.abs(m.levels[i] - level) < 1e-12) return i;
+      return -1;
+    };
+    for (const set of model.contours) {
+      const li = edgeIndex(model, set.level);
+      assert.ok(li >= 0, "a contour set sits on no band edge");
+      const want = li === 0 ? "coast" : (li % 4 === 0 ? "index" : "line");
+      assert.strictEqual(set.kind, want, "edge " + li + " is drawn as " + set.kind);
+    }
+    // A finished model re-cut to eight and to twenty-four levels: the edges
+    // and the lines change; the grid, the notes, the peaks and their centres
+    // are the very same objects.
+    const copy = Object.assign({}, model, { params: Object.assign({}, model.params) });
+    const peaksBefore = JSON.stringify(model.peaks.map(function (p) { return [p.anchor, p.sx, p.sy, p.x, p.y, p.val]; }));
+    const nodesBefore = JSON.stringify(model.nodes.map(function (n) { return [n.x, n.y, n.summit]; }));
+    Core.rebandModel(copy, 8);
+    assert.strictEqual(copy.levels.length, 9, "eight bands are not nine edges");
+    assert.deepStrictEqual(copy.levels, Core.terrainLevels(copy.seaLevel, 8));
+    assert.strictEqual(copy.params.bands, 8);
+    assert.ok(copy.contours.length > 0 && copy.contours.length <= 9, "eight bands drew " + copy.contours.length + " sets");
+    assert.strictEqual(copy.contours[0].kind, "coast", "the coast is not first after a re-cut");
+    for (const set of copy.contours) assert.ok(edgeIndex(copy, set.level) >= 0, "a re-cut set sits on no edge");
+    assert.strictEqual(copy.grid, model.grid, "the grid was rebuilt");
+    assert.strictEqual(copy.nodes, model.nodes, "the notes were touched");
+    assert.strictEqual(copy.peaks, model.peaks, "the peaks were touched");
+    assert.strictEqual(JSON.stringify(model.peaks.map(function (p) { return [p.anchor, p.sx, p.sy, p.x, p.y, p.val]; })), peaksBefore,
+      "a summit moved under a re-cut");
+    assert.strictEqual(JSON.stringify(model.nodes.map(function (n) { return [n.x, n.y, n.summit]; })), nodesBefore,
+      "a note moved under a re-cut");
+    Core.rebandModel(copy, 24);
+    assert.strictEqual(copy.levels.length, 25, "twenty-four bands are not twenty-five edges");
+    assert.ok(copy.contours.length > 9, "twenty-four bands drew no more sets than eight");
+    Core.rebandModel(copy, "junk");
+    assert.strictEqual(copy.levels.length, 17, "junk did not fall back to the default");
+    assert.throws(function () { Core.rebandModel(Core.rotateModel(model), 8); }, /upright/,
+      "the rotated copy was re-cut instead of the model");
+    assert.strictEqual(model.levels.length, 17, "the fixture model itself was changed");
+    // The option on computeMap: twenty levels, and the very same layout.
+    const twenty = await Core.computeMap(INPUT, { levels: 20 }, M, null, null);
+    assert.strictEqual(twenty.levels.length, 21);
+    assert.strictEqual(twenty.params.bands, 20);
+    const key = function (m) { return m.nodes.map(function (n) { return n.path + ":" + n.x.toFixed(9) + "," + n.y.toFixed(9); }).join("|"); };
+    assert.strictEqual(key(twenty), key(model), "the level count changed the layout");
+    assert.strictEqual(JSON.stringify(twenty.peaks.map(function (p) { return [p.anchor, p.sx, p.sy]; })),
+      JSON.stringify(model.peaks.map(function (p) { return [p.anchor, p.sx, p.sy]; })), "the level count moved a summit");
+    note("16 edges + 1 by default, 8 / 24 / 20 on request; a re-cut leaves grid, notes and peaks the same objects; the rotated copy is refused");
+
+    // The renderer: the level count stamped on the sheet; the line sliders
+    // multiply every kind's weight and strength, strength capped at opaque.
+    const bare = Object.assign({}, model, { grid: { nx: 0, ny: 0, z: new Float32Array(0) } });
+    const L = Core.placeLabels(bare, M, { sheetWidthPt: 864 });
+    const kinds = function (host) {
+      const out = {};
+      for (const g of findAll(host, function (e) { return e.name === "g" && /tufte-map-contour-/.test(e.attrs["class"] || ""); })) {
+        out[(e => e.attrs["class"].replace(/.*tufte-map-contour-/, ""))(g)] = [g.attrs["stroke-width"], g.attrs["stroke-opacity"]];
+      }
+      return out;
+    };
+    const plainHost = makeDocStub().createElement("div");
+    H.plugin.__render.draw(plainHost, bare, L, fakeTheme(), { sheetWidthPt: 864 });
+    assert.strictEqual(plainHost.children[0].attrs["data-levels"], "16", "data-levels is not on the sheet");
+    const plain = kinds(plainHost);
+    assert.deepStrictEqual(Object.keys(plain).sort(), ["coast", "index", "line"]);
+    assert.strictEqual(plain.line[1], "0.16"); assert.strictEqual(plain.index[1], "0.38"); assert.strictEqual(plain.coast[1], "0.4");
+    const heavyHost = makeDocStub().createElement("div");
+    H.plugin.__render.draw(heavyHost, bare, L, fakeTheme(), { sheetWidthPt: 864, contourWidth: 2, contourOpacity: 3 });
+    const heavy = kinds(heavyHost);
+    for (const k of ["coast", "index", "line"]) {
+      assert.ok(Math.abs(+heavy[k][0] - 2 * +plain[k][0]) < 2e-3, k + ": width x2 gave " + heavy[k][0] + " for " + plain[k][0]);
+    }
+    assert.strictEqual(heavy.line[1], "0.48", "line strength x3");
+    assert.strictEqual(heavy.index[1], "1", "index strength past opaque is not capped");
+    assert.strictEqual(heavy.coast[1], "1", "coast strength past opaque is not capped");
+    // The terrain's own strength: the raster image carries the setting as its
+    // opacity — the default when nothing is asked, the value when it is,
+    // capped at opaque — and no other element carries it.
+    const terrainOf = function (host) {
+      return findAll(host, function (e) { return e.name === "image" && /tufte-map-terrain/.test(e.attrs["class"] || ""); });
+    };
+    const withGrid = Object.assign({}, model);
+    const rasterDoc = makeDocStub();
+    // The stub has no canvas; give it one that yields a blank raster.
+    const mkEl = rasterDoc.createElement;
+    rasterDoc.createElement = function (n) {
+      const el = mkEl(n);
+      if (n === "canvas") {
+        el.getContext = function () {
+          return { createImageData: function (w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
+            putImageData: function () {} };
+        };
+        el.toDataURL = function () { return "data:image/png;base64,"; };
+      }
+      return el;
+    };
+    const fillHost = rasterDoc.createElement("div");
+    H.plugin.__render.draw(fillHost, withGrid, L, fakeTheme(), { sheetWidthPt: 864 });
+    assert.strictEqual(terrainOf(fillHost).length, 1, "no terrain image on a model with a grid");
+    assert.strictEqual(terrainOf(fillHost)[0].attrs.opacity, String(C.TERRAIN_OPACITY_DEFAULT), "the terrain does not carry the default opacity");
+    assert.strictEqual(C.TERRAIN_OPACITY_DEFAULT, 0.4, "the default terrain opacity moved");
+    const fillHost2 = rasterDoc.createElement("div");
+    H.plugin.__render.draw(fillHost2, withGrid, L, fakeTheme(), { sheetWidthPt: 864, terrainOpacity: 0.15 });
+    assert.strictEqual(terrainOf(fillHost2)[0].attrs.opacity, "0.15");
+    const fillHost3 = rasterDoc.createElement("div");
+    H.plugin.__render.draw(fillHost3, withGrid, L, fakeTheme(), { sheetWidthPt: 864, terrainOpacity: 7 });
+    assert.strictEqual(terrainOf(fillHost3)[0].attrs.opacity, "1", "a strength past opaque is not capped");
+    assert.strictEqual(terrainOf(plainHost).length, 0, "a model without a grid drew a terrain image");
+    const eightHost = makeDocStub().createElement("div");
+    H.plugin.__render.draw(eightHost, Object.assign({}, bare, { levels: Core.terrainLevels(0.1, 8) }), L, fakeTheme(), { sheetWidthPt: 864 });
+    assert.strictEqual(eightHost.children[0].attrs["data-levels"], "8");
+    // The palette: a light sage lowland that leans green, lighter than
+    // #b5caa0, climbing to a light ochre — and lighter throughout than the
+    // cream-to-ochre it replaces; the dark ramp a sage-tinted near-black to
+    // umber.  Read off the source, since the ramps are module constants.
+    const R = H.plugin.__render;
+    const rgb = function (h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; };
+    const hex = function (c) { return "#" + c.slice(0, 3).map(function (v) { return v.toString(16).padStart(2, "0"); }).join(""); };
+    const lum = function (c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const TD = R.TERRAIN_DEFAULTS;
+    const light = R.terrainRamp(TD.lowLight, TD.highLight), dark = R.terrainRamp(TD.lowDark, TD.highDark);
+    assert.strictEqual(light.length, 6); assert.strictEqual(dark.length, 6);
+    assert.ok(light[0][1] > light[0][0] && light[0][0] > light[0][2], "the lowland is not a sage (g > r > b): " + light[0]);
+    assert.ok(lum(light[0]) > lum(rgb("#b5caa0")), "the lowland is not lighter than #b5caa0");
+    for (let i = 1; i < 6; i++) assert.ok(lum(light[i]) < lum(light[i - 1]), "the light ramp does not darken at stop " + i);
+    for (let i = 1; i < 6; i++) assert.ok(lum(dark[i]) > lum(dark[i - 1]), "the dark ramp does not lighten at stop " + i);
+    // Lighter where the old ramp was heavy — the top three stops against the
+    // old cream-to-ochre's — while the lowland, a sage, is a colour where the
+    // old ramp began at the paper.
+    const oldRamp = ["#fffff8", "#f9f6e3", "#f1e9c4", "#e5d69e", "#d6be76", "#c3a556"].map(rgb);
+    for (let i = 3; i < 6; i++) assert.ok(lum(light[i]) > lum(oldRamp[i]), "stop " + i + " is not lighter than the old ramp's");
+    assert.ok(lum(light[0]) < lum(oldRamp[0]) && lum(light[0]) > lum(rgb("#d0d0d0")), "the lowland is not a light tint");
+    assert.ok(light[5][0] > light[5][1] && light[5][1] > light[5][2], "the top is not an ochre (r > g > b): " + light[5]);
+    assert.ok(dark[0][1] >= dark[0][0] && dark[0][0] >= dark[0][2], "the dark lowland does not lean green");
+    note("renderer: terrain opacity 0.4 by default, 0.15 on request, 7 -> 1; data-levels 16 / 8; strengths 0.16 / 0.38 / 0.4, x3 -> 0.48 / 1 / 1, widths x2; light ramp " +
+      light.map(hex).join(" ") + " (luminance " + light.map(function (c) { return lum(c).toFixed(0); }).join(" > ") + ")");
+
+    // The settings: defaults, and a hand-edited data.json clamped or reset.
+    const V = H.plugin.__view;
+    assert.strictEqual(V.DEFAULT_SETTINGS.contourLevels, 16);
+    assert.strictEqual(V.DEFAULT_SETTINGS.contourWidth, 1);
+    assert.strictEqual(V.DEFAULT_SETTINGS.contourOpacity, 1);
+    assert.strictEqual(V.DEFAULT_SETTINGS.terrainOpacity, 0.4);
+    const loaded = async function (settings) {
+      const p = Object.create(H.plugin.prototype);
+      p.loadData = function () { return Promise.resolve({ settings: settings }); };
+      p.saveData = function () { return Promise.resolve(); };
+      await p.loadState();
+      return p.settings;
+    };
+    let got = await loaded({ contourLevels: 99, contourWidth: 9, contourOpacity: "x" });
+    assert.deepStrictEqual([got.contourLevels, got.contourWidth, got.contourOpacity], [32, 3, 1], "out-of-range settings came back as " + JSON.stringify(got));
+    got = await loaded({ contourLevels: 7.6, contourWidth: 0.1, contourOpacity: 0.5 });
+    assert.deepStrictEqual([got.contourLevels, got.contourWidth, got.contourOpacity], [8, 0.5, 0.5]);
+    got = await loaded({ contourLevels: "abc" });
+    assert.strictEqual(got.contourLevels, 16);
+    got = await loaded({ contourLevels: "8" });
+    assert.strictEqual(got.contourLevels, 8, "a hand-written \"8\" is not 8 in loadState as it is on the slider");
+    got = await loaded({ contourLevels: null });
+    assert.strictEqual(got.contourLevels, 16);
+    got = await loaded({ terrainOpacity: 5 });
+    assert.strictEqual(got.terrainOpacity, 1, "terrain opacity past 1 is not clamped");
+    got = await loaded({ terrainOpacity: 0 });
+    assert.strictEqual(got.terrainOpacity, 0.05, "terrain opacity 0 is not lifted to the floor");
+    got = await loaded({ terrainOpacity: "x" });
+    assert.strictEqual(got.terrainOpacity, 0.4, "a junk terrain opacity is not the default");
+    note("settings: 16 / 1 / 1 by default; 99 / 9 / 'x' -> 32 / 3 / 1; 7.6 -> 8; 'abc' -> 16; \"8\" -> 8; null -> 16");
+  });
+
+  /* 27 -------------------------------------------------------------- *
+   * The reader's colours: the terrain's two ends per paper, graded in OKLCH;
+   * the summit dots' and the note dots' colour and strength, as tokens on
+   * the sheet; "" is the theme's own, and nothing changes for a reader who
+   * has chosen nothing. */
+  await groupAsync("27. the reader's colours", async function () {
+    const R = H.plugin.__render, V = H.plugin.__view, TD = R.TERRAIN_DEFAULTS;
+    const rgb = function (h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; };
+    const hex = function (c) { return "#" + c.slice(0, 3).map(function (v) { return v.toString(16).padStart(2, "0"); }).join(""); };
+    const lum = function (c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    // hexColour: "#rrggbb" in lower case or nothing.
+    for (const pair of [["#AbCdEf", "#abcdef"], [" #112233 ", "#112233"], ["#abc", ""], ["red", ""], ["rgb(1,2,3)", ""], ["", ""], [null, ""], [undefined, ""], [12, ""], ["#12345g", ""]]) {
+      assert.strictEqual(R.hexColour(pair[0]), pair[1], "hexColour(" + JSON.stringify(pair[0]) + ")");
+    }
+    // The default climb: the ends exact, the middle graded — within a few
+    // steps of the six stops the design carried before it was graded.
+    const light = R.terrainRamp(TD.lowLight, TD.highLight);
+    assert.strictEqual(light.length, 6);
+    assert.deepStrictEqual(light[0].slice(0, 3), rgb(TD.lowLight), "the lowland end is not the lowland colour");
+    assert.deepStrictEqual(light[5].slice(0, 3), rgb(TD.highLight), "the summit end is not the summit colour");
+    const designed = ["#e1eac6", "#e4e1af", "#e9d898", "#e9ca80"].map(rgb);
+    for (let i = 1; i < 5; i++) {
+      for (let k = 0; k < 3; k++) {
+        assert.ok(Math.abs(light[i][k] - designed[i - 1][k]) <= 10,
+          "graded stop " + i + " is " + hex(light[i]) + ", far from the designed " + hex(designed[i - 1]));
+      }
+    }
+    for (let i = 1; i < 6; i++) assert.ok(lum(light[i]) < lum(light[i - 1]), "the graded light climb does not darken at " + i);
+    const dark = R.terrainRamp(TD.lowDark, TD.highDark);
+    assert.deepStrictEqual(dark[0].slice(0, 3), rgb(TD.lowDark));
+    assert.deepStrictEqual(dark[5].slice(0, 3), rgb(TD.highDark));
+    for (let i = 1; i < 6; i++) assert.ok(lum(dark[i]) > lum(dark[i - 1]), "the graded dark climb does not lighten at " + i);
+    // A grey lowland takes the summit's hue (CSS's powerless rule): every
+    // stop between is on the summit's side of grey, none a hue of its own.
+    const greyToRed = R.terrainRamp("#cccccc", "#aa2200");
+    for (const c of greyToRed) assert.ok(c.every(function (v) { return Number.isFinite(v); }), "NaN in a grey-to-red climb");
+    for (let i = 1; i < 5; i++) assert.ok(greyToRed[i][0] >= greyToRed[i][1] && greyToRed[i][1] >= greyToRed[i][2], "a grey-to-red stop left the red's side: " + hex(greyToRed[i]));
+    const redToBlue = R.terrainRamp("#cc0000", "#0000cc");   // the shorter arc of hue is through magenta, not green
+    assert.ok(redToBlue[3][1] < 60, "red to blue went through green: " + hex(redToBlue[3]));
+    const stops3 = R.terrainRamp("#000000", "#ffffff", 3);
+    assert.strictEqual(stops3.length, 3);
+    assert.ok(Math.abs(stops3[1][0] - stops3[1][1]) <= 1 && Math.abs(stops3[1][1] - stops3[1][2]) <= 1, "grey to grey is not grey between");
+    note("default light climb " + light.map(hex).join(" ") + "; dark " + dark.map(hex).join(" ") + "; grey->red " + greyToRed.map(hex).join(" "));
+
+    // resolveColours: the defaults, the picks, the paper, the strengths.
+    const d0 = R.resolveColours(undefined, false);
+    assert.deepStrictEqual([d0.low, d0.high, d0.terrainPicked, d0.dotColor, d0.anchorColor, d0.dotAlphaHi, d0.anchorAlpha],
+      [TD.lowLight, TD.highLight, false, null, null, TD.dotAlphaHi, 1]);
+    assert.ok(Math.abs(d0.dotAlphaLo - TD.dotAlphaHi * TD.dotAlphaLoFrac) < 1e-12);
+    assert.deepStrictEqual(d0.ramp, light);
+    const dd = R.resolveColours(V.DEFAULT_SETTINGS, true);
+    assert.deepStrictEqual([dd.low, dd.high], [TD.lowDark, TD.highDark]);
+    assert.deepStrictEqual(dd.ramp, dark);
+    const picks = { terrainLowLight: "#DDEEFF", terrainHighLight: "#5522aa", terrainLowDark: "#101820", terrainHighDark: "junk",
+      dotColor: "#3366CC", dotOpacity: 0.5, summitDotColor: "#008800", summitDotOpacity: 0.6 };
+    const pl = R.resolveColours(picks, false);
+    assert.deepStrictEqual([pl.low, pl.high, pl.terrainPicked, pl.dotColor, pl.anchorColor, pl.dotAlphaHi, pl.anchorAlpha],
+      ["#ddeeff", "#5522aa", true, "#3366cc", "#008800", 0.5, 0.6]);
+    assert.deepStrictEqual(pl.ramp[0].slice(0, 3), [0xdd, 0xee, 0xff]);
+    assert.deepStrictEqual(pl.ramp[5].slice(0, 3), [0x55, 0x22, 0xaa]);
+    const pd = R.resolveColours(picks, true);
+    assert.deepStrictEqual([pd.low, pd.high, pd.terrainPicked], ["#101820", TD.highDark, true], "a junk dark summit pick did not fall to the design's");
+    const clamped = R.resolveColours({ dotOpacity: 9, summitDotOpacity: -1 }, false);
+    assert.deepStrictEqual([clamped.dotAlphaHi, clamped.anchorAlpha], [1, TD.alphaMin]);
+    const junkAlpha = R.resolveColours({ dotOpacity: "x", summitDotOpacity: null }, false);
+    assert.deepStrictEqual([junkAlpha.dotAlphaHi, junkAlpha.anchorAlpha], [TD.dotAlphaHi, 1]);
+
+    // The sheet: tokens set only where the reader chose.
+    const bare = Object.assign({}, model, { grid: { nx: 0, ny: 0, z: new Float32Array(0) } });
+    const L = Core.placeLabels(bare, M, { sheetWidthPt: 864 });
+    const drawWith = function (extra) {
+      const host = makeDocStub().createElement("div");
+      R.draw(host, bare, L, Object.assign(fakeTheme(), extra), { sheetWidthPt: 864 });
+      return host.children[0].styles;
+    };
+    const plainStyles = drawWith({});
+    for (const k of ["--tufte-map-dot", "--tufte-map-anchor", "--tufte-map-dot-alpha-hi", "--tufte-map-dot-alpha-lo", "--tufte-map-anchor-alpha"]) {
+      assert.ok(!(k in plainStyles), k + " is set on a sheet with no choices");
+    }
+    const defaultsStyles = drawWith({ dotAlphaHi: TD.dotAlphaHi, dotAlphaLo: TD.dotAlphaHi * TD.dotAlphaLoFrac, anchorAlpha: 1, dotColor: null, anchorColor: null });
+    for (const k of ["--tufte-map-dot", "--tufte-map-anchor", "--tufte-map-dot-alpha-hi", "--tufte-map-anchor-alpha"]) {
+      assert.ok(!(k in defaultsStyles), k + " is set on a sheet drawing the theme's own values");
+    }
+    const chosen = drawWith({ dotColor: "#3366cc", anchorColor: "#008800", dotAlphaHi: 0.5, dotAlphaLo: 0.5 * TD.dotAlphaLoFrac, anchorAlpha: 0.6 });
+    assert.strictEqual(chosen["--tufte-map-dot"], "#3366cc");
+    assert.strictEqual(chosen["--tufte-map-anchor"], "#008800");
+    assert.strictEqual(chosen["--tufte-map-dot-alpha-hi"], "0.500");
+    assert.strictEqual(chosen["--tufte-map-dot-alpha-lo"], (0.5 * TD.dotAlphaLoFrac).toFixed(3));
+    assert.strictEqual(chosen["--tufte-map-anchor-alpha"], "0.600");
+    // The stylesheet reads them.
+    const css = fs.readFileSync(path.join(__dirname, "..", "..", "styles.css"), "utf8");
+    assert.ok(/\.tufte-map-dot-anchor\s*\{[^}]*fill:\s*var\(--tufte-map-anchor,\s*var\(--tufte-map-accent\)\)/.test(css), "the anchor fill does not read --tufte-map-anchor");
+    assert.ok(/\.tufte-map-dot-anchor\s*\{[^}]*--tufte-map-dot-rest:\s*var\(--tufte-map-anchor-alpha,\s*1\)/.test(css), "the anchor's rest does not read --tufte-map-anchor-alpha");
+    note("tokens on the sheet only for choices: dot #3366cc / anchor #008800 / band 0.500 & " + (0.5 * TD.dotAlphaLoFrac).toFixed(3) + " / anchor 0.600; none for the theme's own");
+
+    // The settings: defaults, and a hand-edited data.json.
+    assert.deepStrictEqual(
+      [V.DEFAULT_SETTINGS.terrainLowLight, V.DEFAULT_SETTINGS.terrainHighLight, V.DEFAULT_SETTINGS.terrainLowDark, V.DEFAULT_SETTINGS.terrainHighDark,
+        V.DEFAULT_SETTINGS.summitDotColor, V.DEFAULT_SETTINGS.summitDotOpacity, V.DEFAULT_SETTINGS.dotColor, V.DEFAULT_SETTINGS.dotOpacity],
+      ["", "", "", "", "", 1, "", TD.dotAlphaHi]);
+    const loaded = async function (settings) {
+      const p = Object.create(H.plugin.prototype);
+      p.loadData = function () { return Promise.resolve({ settings: settings }); };
+      p.saveData = function () { return Promise.resolve(); };
+      await p.loadState();
+      return p.settings;
+    };
+    let got = await loaded({ terrainLowLight: "#ABCDEF", terrainHighLight: "blue", terrainLowDark: 5, terrainHighDark: "#123", summitDotColor: " #008800 ", dotColor: "#3366cc" });
+    assert.deepStrictEqual([got.terrainLowLight, got.terrainHighLight, got.terrainLowDark, got.terrainHighDark, got.summitDotColor, got.dotColor],
+      ["#abcdef", "", "", "", "#008800", "#3366cc"]);
+    got = await loaded({ summitDotOpacity: 4, dotOpacity: 0 });
+    assert.deepStrictEqual([got.summitDotOpacity, got.dotOpacity], [1, TD.alphaMin]);
+    got = await loaded({ summitDotOpacity: "0.5", dotOpacity: null });
+    assert.deepStrictEqual([got.summitDotOpacity, got.dotOpacity], [1, TD.dotAlphaHi]);
+    note("settings: colours \"\" and strengths 1 / " + TD.dotAlphaHi + " by default; #ABCDEF -> #abcdef, blue / 5 / #123 -> \"\"; 4 -> 1, 0 -> " + TD.alphaMin + ", \"0.5\" / null -> the defaults");
   });
 
   process.exit(report() === 0 ? 0 : 1);

@@ -120,7 +120,43 @@ var TUFTE_L10N = {
     { "zh": "笔记长度（按文件大小，近似字数）所占的比重。默认关闭。" },
   "Recent edits": { "zh": "最近修改" },
   "How much a recent edit counts: the most recently changed notes rank highest. Off by default.":
-    { "zh": "最近修改所占的比重：改动越近的笔记排名越高。默认关闭。" }
+    { "zh": "最近修改所占的比重：改动越近的笔记排名越高。默认关闭。" },
+  "Contour lines": { "zh": "等高线" },
+  "The terrain's contour lines: how many bands the land climbs through from the coast to the summits, how heavy and how strong the lines are drawn, and how strongly the land is coloured. Every sheet, the sidebar included, draws the count you choose.":
+    { "zh": "地形的等高线：陆地从海岸到山峰分为多少层，线条画得多粗、多深，以及陆地填色的深浅。每张图（包括侧边栏）都按你选择的层数绘制。" },
+  "Terrain opacity": { "zh": "地形填色不透明度" },
+  "Colours": { "zh": "颜色" },
+  "The sheet's colours. Each picker opens on the colour in use — the theme's own until you choose — and the arrow beside it returns to the theme's.":
+    { "zh": "图纸的颜色。每个取色器打开时显示当前使用的颜色——在你选择之前即主题自身的颜色——旁边的箭头可恢复为主题颜色。" },
+  "Lowland colour": { "zh": "低地颜色" },
+  "The land at the coast, from which the climb is graded. Two swatches: the light theme's, then the dark theme's.":
+    { "zh": "海岸处的陆地颜色，地势由此渐变而上。两个色块：先是浅色主题的，后是深色主题的。" },
+  "Summit colour": { "zh": "山顶颜色" },
+  "The land at the summits, to which the climb is graded. Two swatches: the light theme's, then the dark theme's.":
+    { "zh": "山顶处的陆地颜色，地势渐变至此。两个色块：先是浅色主题的，后是深色主题的。" },
+  "Summit dot colour": { "zh": "山峰圆点颜色" },
+  "The dot on each summit. The theme's accent until you choose; the summit names keep the accent either way.":
+    { "zh": "每座山峰上的圆点。在你选择之前为主题强调色；山峰名称始终保持强调色。" },
+  "Summit dot opacity": { "zh": "山峰圆点不透明度" },
+  "How strongly the summit dots are drawn.": { "zh": "山峰圆点画得多深。" },
+  "Note dot colour": { "zh": "笔记圆点颜色" },
+  "The dot of every other note. A tint of the accent until you choose.":
+    { "zh": "其余每篇笔记的圆点。在你选择之前为强调色的浅色调。" },
+  "Note dot opacity": { "zh": "笔记圆点不透明度" },
+  "How strongly the best-connected notes' dots are drawn; the least connected are drawn at a little over half of it.":
+    { "zh": "链接最多的笔记的圆点画得多深；链接最少的圆点约为其一半多一点。" },
+  "Reset to the theme's colour": { "zh": "恢复为主题颜色" },
+  "How strongly the terrain's colour blocks are laid over the paper. Low values keep the land close to the background; 1 is the full colour.":
+    { "zh": "地形色块覆盖在纸面上的深浅。数值低时陆地接近背景色；1 为全色。" },
+  "Contour levels": { "zh": "等高线层数" },
+  "How many filled bands lie between the coast and the highest summit. More levels make a finer, smoother climb; fewer make bolder steps. 16 by default.":
+    { "zh": "海岸与最高山峰之间填色的层数。层数越多，地势越细腻平滑；越少则台阶越分明。默认 16。" },
+  "Contour line width": { "zh": "等高线粗细" },
+  "The weight of every contour line, as a multiple of the design's hairline. 1 is the Tufte weight.":
+    { "zh": "每条等高线的粗细，为设计细线的倍数。1 即 Tufte 的粗细。" },
+  "Contour line opacity": { "zh": "等高线不透明度" },
+  "How strongly the contour lines are drawn, as a multiple of the design's strength. 1 is the Tufte strength; the coast and the index lines keep their weight over the rest.":
+    { "zh": "等高线画得多深，为设计深度的倍数。1 即 Tufte 的深度；海岸线与计曲线仍比其余线条更重。" }
 };
 // TUFTE-L10N:END map
 
@@ -159,16 +195,52 @@ function tt(s) {
 
 /* -- the frame ---------------------------------------------------------- */
 const FRAME_H = 1.0;               // the frame is always exactly one unit tall
-const FRAME_ASPECT_MIN = 1.3;      // no vault may ask for a square...
+// The aspect a vault may ask for.  The floor used to be 1.3 — no sheet a
+// square — and it was a floor a stretched cloud never touched.  With the
+// boundary pull the clouds are round, and at 1.3 a round cloud is drawn in
+// the middle of a landscape sheet with a blank band down either side, which
+// in a sidebar, where the sheet turns, is a blank band above and below the
+// map the reader opened the sidebar to see.  1.1 keeps the sheet a sheet
+// rather than a tile and gives the round cloud its paper.
+const FRAME_ASPECT_MIN = 1.1;      // no vault may ask for a square...
 const FRAME_ASPECT_MAX = 2.0;      // ...nor for a letterbox
-const FRAME_MARGIN = 0.07;         // blank fraction kept on every side
-const MARGIN_STEP = 0.03;          // ...grown by this much when land hits the edge
+// The blank ring kept inside the sheet, as a fraction of each side.  It was
+// seven per cent, which on a sidebar sheet is a band of empty paper ten to
+// thirteen points deep all the way round a map squeezed into 180 points.  It
+// is not what keeps the coast off the edge — the coast-fit loop in computeMap
+// does that, growing the margin until the land closes inside the sheet — so
+// it need only keep the outermost dots off the border, and four per cent
+// does.  The step is two in a hundred, so a coast that does touch the border
+// is given back only the paper it needs: 0.04, 0.06, 0.08 …
+const FRAME_MARGIN = 0.04;         // blank fraction kept on every side
+const MARGIN_STEP = 0.02;          // ...grown by this much when land hits the edge
 const MARGIN_MAX = 0.30;
 
 /* -- terrain ------------------------------------------------------------ */
 const GRID_NY = 300;               // terrain rows; columns follow the aspect
 const SEA_LEVEL = 0.10;
-const TERRAIN_BANDS = 12;          // filled bands between sea level and the top
+// How many filled bands the land climbs through from the coast to the top,
+// and the lines along their edges — the reader's to set (the Contour lines
+// settings, in the manner of topolines' `levels`), sixteen unless they say
+// otherwise.  Every sheet draws the count the reader chose: a sidebar no
+// longer thins the web by Töpfer's law, because a level count is a choice
+// about the terrain and not a feature budget.  Twelve was the fixed count
+// before; sixteen is a finer climb whose bands still read as steps.
+const CONTOUR_LEVELS_DEFAULT = 16;
+const CONTOUR_LEVELS_MIN = 4;
+const CONTOUR_LEVELS_MAX = 32;
+// The summit centre's tent (peakCentres) is one band deep, and that band is
+// a twelfth of the climb — the count the centre was designed and verified
+// with.  It does not follow the reader's level count: a slider that redraws
+// the contours must not move a single summit dot.
+const TENT_BANDS = 12;
+// How strongly the terrain's colour blocks are laid over the paper: the
+// raster's opacity, so at 0.4 a band is six tenths paper and four tenths its
+// own colour.  The reader asked for blocks "much more similar to the
+// background"; the climb (terrainRamp) keeps its steps, faded together.
+const TERRAIN_OPACITY_DEFAULT = 0.4;
+const TERRAIN_OPACITY_MIN = 0.05;
+const TERRAIN_OPACITY_MAX = 1;
 const INDEX_CONTOUR_EVERY = 4;     // every Nth inland line is an index contour
 const BANDWIDTH_FACTOR = 0.45;     // sigma = this * n^(-1/6) * per-axis stddev
 const KERNEL_TRUNCATION = 3.0;     // Gaussian truncated at 3 sigma
@@ -177,7 +249,24 @@ const KERNEL_TRUNCATION = 3.0;     // Gaussian truncated at 3 sigma
 const PEAK_FILTER_CELLS = 25;      // local-maximum window, in grid cells
 const PEAK_FLOOR = 0.15;
 const PEAK_MERGE_DIST = 0.14;      // map units
-const MAX_PEAKS = 10;
+// A returning summit anchor keeps its summit while its laid-out place is
+// within this fraction of the merge radius of the peak (anchorPeaks), and
+// two summits that stood apart last run stay apart until nearer than the
+// merge radius over it (findPeaks).  Leaving takes farther than joining: a
+// hub laid out right at the radius would otherwise be on its hill one run
+// and off it the next, and hop to the neighbouring top each time it crossed.
+const SUMMIT_STAY_RADIUS_FRAC = 1.25;
+// The local maximum nearest where a summit stood last run is an incumbent,
+// and competes as if this much taller (findPeaks).  The smallest of 0.05 /
+// 0.10 / 0.15 / 0.20 that held the reader's thousand-note vault's summits
+// still over chained warm runs; its near-ties were under one per cent.
+const PEAK_STAY_BONUS = 0.05;
+// Twelve, up from ten.  Once the satellites are packed in (see
+// splitSatellites) the mainland has the sheet to itself and its hills
+// separate: the reader's thousand-note vault showed twenty local maxima
+// where the old strip showed nine, and a cap of ten named the tallest ten
+// and left a third of the land anonymous.  The numerals run to fifteen.
+const MAX_PEAKS = 12;
 const MIN_SUMMIT_NOTES_FRAC = 0.03; // ...of the placed notes, clamped:
 const MIN_SUMMIT_NOTES_LO = 4;
 const MIN_SUMMIT_NOTES_HI = 15;
@@ -220,17 +309,22 @@ const SCALE_FLOOR = 0.40;
 // Töpfer & Pillewizer's Radical Law (1966): a map drawn at a smaller scale
 // carries N_d = N_s * sqrt(M_s / M_d) of the features the source carried.  We
 // read the scale off the EFFECTIVE sheet width (zoom x sheet width in points)
-// against the 864 pt design sheet, and thin the label budget, the contour
-// count and the label tiers by that same square root.
+// against the 864 pt design sheet, and thin the label budget and the label
+// tiers by that same square root.  (The contour web used to thin with them;
+// its level count is the reader's now — see CONTOUR_LEVELS_DEFAULT.)
 const TOPFER_REFERENCE_PT = REFERENCE_SHEET_PT;
 // Obsidian's Graph View fades its labels in as you zoom, around a threshold
 // the reader sets; it never pops them in.  Same here, per tier: a threshold in
 // EFFECTIVE sheet points, and a smoothstep ramp over +-15% of it.  The
 // thresholds are the widths at which a tier has room to be read at all —
-// minor names need a sheet about 380 pt wide, a summit NAME (as opposed to its
-// numeral) about 200 pt.
+// minor names need a sheet about 380 pt wide, a summit name about 140 pt.
+// The name threshold was 200 while a summit was a red numeral and its name
+// in tracked capitals; the name alone, in the italic, is a third narrower.
+// The reader's own sidebar draws its sheet 180 pt wide, where 200 left every
+// name a ghost at seven per cent behind its numeral; at 140 the ramp runs
+// from 119 to 161 pt and that sheet carries its names at full strength.
 const TIER_THRESHOLD_MINOR_PT = 380.0;
-const TIER_THRESHOLD_NAME_PT = 200.0;
+const TIER_THRESHOLD_NAME_PT = 140.0;
 const TIER_FADE_SPAN = 0.15;
 // A tier this faint is not a tier the reader can read, so nothing is placed
 // for it: placing a label at four per cent costs the search and buys a ghost.
@@ -253,10 +347,29 @@ const COMPACT_DOT_CAP_FRAC = 0.035;
 // older and a little larger for the summit tier; in compact the sheet is small
 // enough that the 10 px floor is the one that matters, for both tiers.
 const COMPACT_TYPE_MIN_PT = 7.5;
-const COMPACT_SUMMIT_TRACKING_EM = 0.08;
-// A compact summit name displaced this far from its dot earns a hairline
-// leader — the reader should not have to guess which hill it names.
+const COMPACT_SUMMIT_TRACKING_EM = 0.0;   // see SUMMIT_TRACKING_EM
+// A compact summit name displaced this far from its dot has left it: the
+// leader that joins them is a statement about WHICH hill, and it must be
+// clean — no heavy dot under the line, and the name nearer its own summit
+// than any other by the hard ratio.  A leader through another name is
+// refused at every length.
 const COMPACT_SUMMIT_LEADER_PT = 14.0;
+// ...and a leader no longer than this, in sheet points, reads as ATTACHMENT:
+// the name hanging off its dot, not a claim made across the map.  It is the
+// first rung of the compact ladder.  Such a leader may pass over the hill's
+// own dots — a 0.35 pt hairline over a 28 % tint hides nothing — and its name
+// is held only to the soft ambiguity penalty, the rules a name sitting beside
+// its dot was always held to; the leader is still required, and drawn.  At
+// 1.33 px a point, eight or nine points of hairline past the dot's pad is a
+// visible link.
+//
+// It was 24 for a round, with the ladder starting at 14, and the reader's
+// sidebar lost LING 5200 and 5th - 26Fall: 3rd - 25Fall, placed before them,
+// took NW 24 under the soft rules — a name the older placer, strict from
+// 14 pt, never printed — and its box stood inside both their clearances.
+// The short band is therefore exactly the band the older placer let off:
+// the rungs below 14.
+const COMPACT_SUMMIT_SHORT_LEADER_PT = 10.0;
 // A pane narrower than this, or one in a side split whatever its width, is
 // drawn in the compact presentation.
 const COMPACT_MAX_WIDTH_PX = 600;
@@ -322,49 +435,6 @@ function topferBudget(namedNotes, effectiveWidthPt) {
   return Math.max(0, n);
 }
 
-/** ...and how many terrain bands.  Only counts that DIVIDE the twelve the
- *  model was computed with are offered, because a reduced sheet must draw a
- *  SUBSET of the model's own levels — a band edge that no contour marks is the
- *  shimmer the quantised raster exists to prevent. */
-const CONTOUR_BAND_CHOICES = [4, 6, 12];
-
-function contourBands(sheetWidthPt) {
-  const raw = TERRAIN_BANDS * Math.sqrt(Math.max(sheetWidthPt, 1) / TOPFER_REFERENCE_PT);
-  const even = 2 * Math.floor(raw / 2);
-  let best = CONTOUR_BAND_CHOICES[0];
-  for (let i = 0; i < CONTOUR_BAND_CHOICES.length; i++) {
-    if (CONTOUR_BAND_CHOICES[i] <= even) best = CONTOUR_BAND_CHOICES[i];
-  }
-  return best;
-}
-
-/** The subset of the model's band edges a sheet this wide draws. */
-function reduceLevels(levels, bands) {
-  const src = levels.length - 1;
-  if (!(src > 0) || bands >= src) return levels.slice();
-  const stride = Math.max(1, Math.round(src / bands));
-  const out = [];
-  for (let i = 0; i <= src; i += stride) out.push(levels[i]);
-  if (out[out.length - 1] !== levels[src]) out.push(levels[src]);
-  return out;
-}
-
-/** ...and the contour sets that survive it, re-weighted: the coast is still
- *  the coast, and an index contour is every third line of what is left. */
-function reduceContours(contours, levels) {
-  const keep = new Set(levels.map(function (v) { return v.toFixed(9); }));
-  const out = [];
-  let rank = 0;
-  for (let i = 0; i < contours.length; i++) {
-    const set = contours[i];
-    if (!keep.has(set.level.toFixed(9))) continue;
-    const kind = rank === 0 ? "coast" : (rank % 3 === 0 ? "index" : "line");
-    out.push({ level: set.level, kind: kind, rings: set.rings });
-    rank++;
-  }
-  return out;
-}
-
 /** The dot ladder for one sheet: the reader's dot-size multiplier, shrunk
  *  further when needed so the largest disc stays inside its ceiling (one
  *  factor for every disc, so the tenth between least and most important
@@ -387,8 +457,25 @@ function dotRadiusPt(importance, scale, sizing) {
   return Math.max(s.floorPt || 0, (s.k || 1) * scale * markerRadiusPt(importance));
 }
 
+/** The radius a NODE is drawn at: the ladder above for an ordinary note;
+ *  for a summit's anchor, the ladder's TOP times SUMMIT_DOT_SCALE, grown by
+ *  up to SUMMIT_DOT_SPREAD as the summit ranks higher (`summitSize`, 0 for
+ *  the least important summit, 1 for the most).  The anchor is measured from
+ *  the top of the ladder, not from its own rung, so the anchors span exactly
+ *  a fifth however the importance weights are set.  An anchor without a
+ *  finite `summitSize` (an old caller that only set `summit`) is drawn at the
+ *  top.  One function, so the renderer, the label placer and the view's rings
+ *  agree about the disc on the paper. */
+function drawnRadiusPt(node, scale, sizing) {
+  if (node && node.summit !== null && node.summit !== undefined) {
+    const t = Number.isFinite(node.summitSize) ? clamp(node.summitSize, 0, 1) : 1;
+    return dotRadiusPt(1, scale, sizing) * SUMMIT_DOT_SCALE * (1 + SUMMIT_DOT_SPREAD * t);
+  }
+  return dotRadiusPt((node && node.importance) || 0, scale, sizing);
+}
+
 /* -- orientation ---------------------------------------------------------
- * A frame is always wider than it is tall (1.3 to 2.0), and a sidebar is
+ * A frame is always wider than it is tall (1.1 to 2.0), and a sidebar is
  * always taller than it is wide.  Drawn unrotated in a sidebar the sheet is a
  * short strip at the top of the pane with the map's distances crushed into a
  * third of the paper that is there.  So the sheet is allowed to turn ninety
@@ -434,8 +521,20 @@ function fitSheet(frameW, frameH, boxW, boxH) {
 function rotateModel(model) {
   const F = model.frameW;
   const turn = function (p) { return { x: p.y, y: F - p.x }; };
-  const nodes = model.nodes.map(function (n) { return Object.assign({}, n, turn(n)); });
-  const peaks = model.peaks.map(function (p) { return Object.assign({}, p, turn(p)); });
+  // A note's laid-out place (x0, y0) turns with it, so the rotated copy
+  // agrees with itself about where an anchor was before it met its peak.
+  const turnNode = function (n) {
+    const t = turn(n);
+    if (Number.isFinite(n.x0) && Number.isFinite(n.y0)) { t.x0 = n.y0; t.y0 = F - n.x0; }
+    return t;
+  };
+  const nodes = model.nodes.map(function (n) { return Object.assign({}, n, turnNode(n)); });
+  // A peak's centre turns with its highest cell.
+  const peaks = model.peaks.map(function (p) {
+    const t = turn(p);
+    if (Number.isFinite(p.sx) && Number.isFinite(p.sy)) { t.sx = p.sy; t.sy = F - p.sx; }
+    return Object.assign({}, p, t);
+  });
   const contours = model.contours.map(function (set) {
     return {
       level: set.level, kind: set.kind,
@@ -446,6 +545,8 @@ function rotateModel(model) {
       })
     };
   });
+  // `summits` is left upright: only the cache reads it, and the cache is
+  // written from the upright model (rememberLayout), never from this copy.
   return Object.assign({}, model, {
     nodes: nodes, peaks: peaks, contours: contours,
     frameW: model.frameH, frameH: F,
@@ -488,7 +589,35 @@ const SGD_WARM_LR = 0.35;
 // one gets a twentieth of it and effectively stays where the reader last saw
 // it.  Without this the six hubs drifted about a tenth of the frame when ten
 // notes were added and ten removed, which makes the sheet feel redrawn.
+//
+// A twentieth, DIVIDED BY THE SQUARE ROOT OF THE NOTE'S DEGREE.  The SGD
+// samples a note once per link per epoch, so a hub with three hundred links
+// takes three hundred small steps where a leaf takes three, and the sum of N
+// steps in wandering directions grows as root N: at one flat mobility the
+// biggest hub on the reader's vault moved a ninth of the sheet on a warm run
+// with the vault unchanged, and the leaves a hundredth.  Scaled by root
+// degree every known note has the same expected wander — measured, the
+// worst mover fell from 0.13 of the sheet to 0.05 and the median did not
+// change.  A new note's mobility is 1 whatever its degree: it is not on the
+// map yet and has to get there.
 const WARM_KNOWN_MOBILITY = 0.05;
+// The boundary pull.  UMAP's optimiser has no notion of the whole: it pulls
+// linked notes together and pushes sampled pairs apart, and a part of the
+// graph that links to the rest by a thread — a run of daily notes, a
+// semester's plans, a course folder with one link back — is pushed by
+// everything it does not link to and drifts off as a peninsula or a clump out
+// at sea.  A force layout answers this with gravity; a thousand-note vault
+// drawn without it was a strip of aspect 3.7 with the map in a third of it.
+// So once an epoch, every note beyond SGD_HULL_RADIUS root-mean-square radii
+// of its component's centroid is drawn back toward the centroid by
+// SGD_HULL_PULL times its excess distance, at the epoch's learning rate.
+// Inside that radius nothing is touched — the hills are UMAP's own — and the
+// outliers, once they reach the cloud, are held off it by the same repulsion
+// that spaces everything else.  A fifth was chosen by eye on the reader's own
+// vault and on the sample vault: a twentieth still left the peninsula, and a
+// plain gravity of a twentieth on every note flattened the hills.
+const SGD_HULL_RADIUS = 1.5;
+const SGD_HULL_PULL = 0.2;
 const SPECTRAL_ITERATIONS = 75;    // 2 mat-vecs each, so ~150 in total
 const SPECTRAL_SCALE = 10.0;       // initial coordinates are scaled to +-this
 const WARM_JITTER = 0.01;          // seeded jitter for a brand-new note
@@ -500,7 +629,22 @@ const WARM_JITTER = 0.01;          // seeded jitter for a brand-new note
 // of the cloud the contours run a visible isthmus from the islet to the
 // mainland, which is exactly the relationship the separation exists to deny.
 const COMPONENT_CLEARANCE_FRAC = 0.22;
-const COMPONENT_CLEARANCE_MAP = 0.20;  // ...and the floor it must reach in map units
+// ...and the floor it must reach on the SHEET, in map units.  The floor is
+// the KERNEL's now, not a fixed fifth of the sheet: whether open water shows
+// between two coasts is decided by how many bandwidths apart the notes stand,
+// because the coast is a level of the density and the density is the notes
+// blurred by that kernel.  So the floor is COMPONENT_CLEARANCE_SIGMAS
+// bandwidths of the wider axis, read off the fitted cloud exactly as the
+// terrain will read them.  On the sample vault that comes to 0.155, three
+// quarters of the fifth the old fixed floor was set at; on a compact
+// thousand-note cloud it is 0.12, and there the fixed fifth — half the
+// mainland's radius — sent every islet to a corner and shrank the mainland
+// to make room for the water.  Clamped: never under
+// COMPONENT_CLEARANCE_MAP_MIN, so a small vault's islets are still islands,
+// and never over COMPONENT_CLEARANCE_MAP, the old floor, now the ceiling.
+const COMPONENT_CLEARANCE_MAP = 0.20;
+const COMPONENT_CLEARANCE_MAP_MIN = 0.06;
+const COMPONENT_CLEARANCE_SIGMAS = 4.0;
 // The floor is measured AFTER the frame fit, and the packer now hugs whatever
 // clearance it was given — pulling the islet toward the centre means putting it as
 // close to the mainland as the rule allows — so the measured value lands
@@ -532,37 +676,105 @@ const PACK_STAY_GAP_MAX = COMPONENT_RETRY_MAX;
 // spot is looked for first on a fine grid this many coarse steps around it.
 const PACK_LOCAL_REACH = 2;
 
+/* -- satellites ---------------------------------------------------------
+ * A linked component is one thing to the graph and not always one thing on
+ * the paper.  The layout is free to put part of it out at sea: a clump that
+ * hangs off the mainland by a thread — a semester's weekly plans that link
+ * to one index note, a project folder with a single link back — is pulled by
+ * that thread and pushed by everything it does not link to, and it lands two
+ * or three mainland widths away with open water between.  The frame is fitted
+ * to the whole component, so the mainland — the map — is drawn in a third of
+ * the sheet, and the kernel, whose bandwidth is read per axis off that
+ * stretched cloud, comes out four times wider than it is tall.  The reader's
+ * thousand-note vault drew as a strip of aspect 3.7: one blob, three specks
+ * and a dozen lone dots, with nine tenths of the paper blank.
+ *
+ * So the giant component is read AS TERRAIN before it is packed: its own
+ * density at the coast level, the land regions that gives, and any region —
+ * or lone note — that stands out at sea is a SATELLITE.  A satellite is not
+ * packed as an islet is (an islet goes to the freest water nearest the
+ * centre, which for ten of them is a ring of them stacked off the long side
+ * and a mainland shrunk to half the sheet).  It is REELED IN: moved along its
+ * own tether, straight toward the nearest mainland note, until a channel of
+ * SATELLITE_GAP_FRAC of the mainland's height lies between them.  It keeps
+ * its bearing — it hangs off the part of the coast it links to — and it
+ * keeps a channel, because a thread is not a neighbourhood.  The bridges say
+ * which channels carry a link.
+ *
+ * "Stands out at sea" is judged against the channel itself, at nine tenths of
+ * it.  On a warm start a satellite reeled to its channel usually reads as
+ * MAINLAND — at the coast level the density closes over a channel that
+ * narrow — and is then held where it stands by the warm start's mobility
+ * like any other known note.  One that is read as a satellite again is put
+ * back where the reader left it and, being a RETURNING satellite, is reeled
+ * only if it now stands more than SATELLITE_STAY_CHANNELS out: which notes
+ * count as mainland shifts a little between runs, and a two-note group
+ * moored beside a clump that has since joined the mainland used to be
+ * reeled three quarters of a channel toward the new coast for no reason the
+ * reader could see.  Anything nearer than nine tenths of a channel is joined
+ * by an isthmus already and stays mainland. */
+const SATELLITE_LEVEL = SEA_LEVEL;      // the coast, on the density scale the terrain draws
+const SATELLITE_CELLS_PER_SIGMA = 3;    // the grid resolves the kernel by this much...
+const SATELLITE_GRID_MAX = 400;         // ...and never runs past this many cells on a side
+const SATELLITE_GAP_FRAC = 0.12;        // the channel, as a fraction of the mainland's height
+const SATELLITE_MIN_GAP = 0.9;          // ...and, of that, what already counts as standing apart
+const SATELLITE_REEL_STEP = 0.25;       // the reel advances by this much of the channel at a time
+const SATELLITE_STAY_CHANNELS = 2.0;    // a returning satellite within this many channels is left alone
+// A satellite whose straight tether runs into an earlier satellite, or into
+// a headland, tries these bearings either side of it, nearest first, and
+// takes whichever brings it closest to the mainland.  Two semester clumps
+// that lay in one direction out at sea used to moor one behind the other, a
+// chain reaching back out to where the farther had been; with the fan the
+// second moors alongside.
+const SATELLITE_FAN_DEG = [0, -20, 20, -40, 40, -60, 60];
+const SATELLITE_MIN_NOTES = 8;          // a component smaller than this is one place whatever its shape
+
 /* -- dots --------------------------------------------------------------- */
-// Size no longer encodes links; colour does.  A dot's importance (see
-// noteImportance) moves it along the warm-grey -> red ramp, and moves its
-// radius by at most a tenth: small enough that the eye reads one size across
-// the sheet, large enough that the summit dot is not the smallest thing on
-// its hill.  Proportional area made the hubs into blots that hid the contours
-// under them, and asked the reader to compare areas, which the eye does badly.
+// Size no longer encodes links; strength does.  A dot's importance (see
+// noteImportance) moves its opacity between the stylesheet's two tokens, and
+// moves its radius by at most a tenth: small enough that the eye reads one
+// size across the sheet, large enough that the summit dot is not the smallest
+// thing on its hill.  Proportional area made the hubs into blots that hid the
+// contours under them, and asked the reader to compare areas, which the eye
+// does badly.  Full colour is the summit anchors' alone: every ordinary dot
+// is one faint tint of the same red (see the stylesheet).
 const DOT_RADIUS_PT = 1.5;         // the least important note's radius at scale 1
 const DOT_SPREAD = 0.10;           // the most important note is this much larger — in radius
 const DOT_RING_PT = 0.2;           // half the paper ring every dot is stroked with
-// importance^gamma along the grey -> red ramp.  A gamma keeps the ground
-// grey — the median note is about a fifth of the way to red, the top
-// quarter about half — so the red still reads as figure and not as a second
-// ground.  Importance is a percentile, so the SHARE of red dots is the same
-// in every vault, whatever its link counts: at 1.8 a third of the dots were
-// more than half red and the sheet read as confetti; 2.2 leaves that to the
-// top quarter.
-const IMPORTANCE_RAMP_GAMMA = 2.2;
+// The summit's anchor is the one dot the sheet asks the reader to find, so it
+// is drawn larger than the flat ladder allows the rest: a mark of a different
+// kind, the way a peak's triangle is not a village's dot.  Its name is set
+// beneath it, so the disc and the italic together are the summit.  The
+// summits are not all equal, though, and one size for all of them threw that
+// away; so they are RANKED by importance (the order their names are placed
+// in) and step evenly from SUMMIT_DOT_SCALE times the ladder's top, for the
+// least, to a fifth larger, for the most.  Ranked, not proportional: the eye
+// orders a handful of discs well but measures their areas badly, and a fifth
+// is enough to see the order without any summit reading as a blot or a
+// village.
+const SUMMIT_DOT_SCALE = 1.55;     // the least important summit, times the ladder's top radius
+const SUMMIT_DOT_SPREAD = 0.20;    // the most important summit is this much larger — in radius
 
 /* -- type --------------------------------------------------------------- */
 const SUMMIT_PT = 12.0;
-const SUMMIT_TRACKING_EM = 0.12;
+// Zero, because a summit name is no longer set in small capitals.  Tracking
+// is a small-capitals device — capitals set solid read as a fence — and an
+// italic name tracked out reads as a spaced-out mistake.  The constant stays
+// so a sheet drawn from an older layout still asks for a number.
+const SUMMIT_TRACKING_EM = 0.0;
 const MINOR_PT = 8.5;
 const PT_PER_CSS_PX = 1 / 1.3333333333333333;
 
 /* -- label placement (ported verbatim from the Python) ------------------ */
 const LABEL_ORDER = ["E", "W", "N", "S", "NE", "NW", "SE", "SW"];
+// A summit's name goes BENEATH its dot first — centred under it, the way a
+// peak is named on a walking map — and only then above, beside, or on a
+// diagonal.  The direction penalty walks this list, so the name sits below
+// whenever below is clean.
+const SUMMIT_LABEL_ORDER = ["S", "N", "E", "W", "SE", "SW", "NE", "NW"];
 const DOT_PAD_PT = 3.0;
 const SUMMIT_DOT_PAD_PT = 4.0;
 const LABEL_PAD_PT = 3.0;
-const SUMMIT_GAP_PT = 8.0;         // between a summit's numeral and its name
 const HALO_LW_PT = 2.4;            // the paper stroke every label is drawn with
 // The halo is a stroke CENTRED on the glyph outlines, so it erases the paper
 // only right at the letters: a contour hairline crossing a word survives as
@@ -585,7 +797,7 @@ const SUMMIT_RINGS_PT = [0.0, 12.0, 28.0, 50.0, 80.0, 120.0, 170.0, 230.0];
 // say otherwise is a line across the map.  CARTOGRAPHY was placed at 95.8 pt,
 // NW, over on the Notebooks-and-Typography side of the sheet, with a leader
 // the placer had already found infeasible — the name said the wrong thing
-// twice.  Beyond the cap the numeral alone is the honest mark.
+// twice.  Beyond the cap the red dot alone is the honest mark.
 const COMPACT_SUMMIT_RING_MAX_PT = 80.0;
 // The ambiguity ratio the HARD rule uses, which is not the soft one.  1.6 is a
 // margin: the right number for a penalty that merely discourages.  As a
@@ -601,17 +813,46 @@ const COMPACT_SUMMIT_AMBIG_HARD_RATIO = 1.2;
 // ...and the ladder it is climbed by, in SHEET points rather than design ones.
 // The design ladder scaled by s jumps from 33 pt straight to 50, so a cap at
 // 48 would in practice have been a cap at 33 and taken names the sheet had
-// room for.  Eight rungs, evenly spread, ending exactly on the cap.
-const COMPACT_SUMMIT_RINGS_PT = [0.0, 5.0, 10.0, 16.0, 24.0, 32.0, 40.0, 50.0, 60.0, 70.0, 80.0];
+// room for.  The rungs end exactly on the cap.
+//
+// On a compact sheet every summit name
+// hangs off its dot on a hairline leader, beneath it when beneath is clean.
+// The reader asked for it on their own sidebar, where the one name that had
+// walked fourteen points down its leader (IEEE VIS 2025) read at once and the
+// names sitting against their dots did not; and a name touching its dot and a
+// name on a leader are two conventions on one small sheet, which the eye reads
+// as two kinds of feature.  So every rung of the compact ladder carries a
+// leader, the first as well.  The FULL sheet keeps its own ladder from rung 0:
+// there the names sit beneath their dots, attached, with no leader, and the
+// paper is large enough for that to read.
+//
+// The first rung is COMPACT_SUMMIT_SHORT_LEADER_PT, the attached name on a
+// short leader; the strict rungs start at COMPACT_SUMMIT_LEADER_PT and are
+// close together up to 24, which is itself a rung: without it the first rung
+// past 20 was 28, and a name the old ladder hung at 24 (Statistics, on the
+// 150 pt fixture sheet) was lost.  Past 24 the old spacing resumes.
+const COMPACT_SUMMIT_RINGS_PT = [10.0, 14.0, 18.0, 21.0, 24.0, 28.0, 32.0, 40.0, 50.0, 60.0, 70.0, 80.0];
 // A candidate over open water covers nothing by construction, which is the
 // cartographer's ordinary preference; it is a tie-breaker now rather than a
 // separate ladder, because the cap above put the sea within the same reach.
 const SUMMIT_LAND_PENALTY = 0.5;
-// The ladder a loose numeral is searched along, in SHEET points, and the rung
-// past which it earns a hairline leader.  A clean numeral three millimetres
-// out beats a forced one against the dot.
-const NUMERAL_RINGS_PT = [0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0];
-const NUMERAL_LEADER_PT = 8.0;
+// The sheet sets no numerals.  The loose numeral — the mark a compact sheet
+// kept beside a summit whose name would not fit — is gone: on the reader's
+// own sidebar the numerals sat out in the water on leaders among the
+// satellites and read as clutter, and a numeral is a rank the reader has to
+// look up.  A summit whose name will not fit is its larger red dot alone; the
+// hover names it and the details list still ranks it.
+//
+// ...except the most important.  Summit names are placed in order of their
+// anchor's importance — the vault's key notes claim the paper first — and
+// the SUMMIT_MUST_NAME most important are never left nameless: where no
+// candidate on the ladder clears the dots, the least bad one is printed and
+// declared a fallback, as the full sheet does for every summit.  A summit's
+// hill is the densest place on the map, so it is exactly the biggest hubs —
+// on the reader's vault, Data Visualization and Visual Rhetoric — that a
+// crowded sheet left as dots while the satellites, with open water around
+// them, all got their names.
+const SUMMIT_MUST_NAME = 3;
 // Two summit names that merely fail to overlap still read as one line ("I
 // STATISTICS III CARTOGRAPHY").  They must stand this far apart, in scaled
 // points, before either is allowed.
@@ -619,15 +860,23 @@ const SUMMIT_CLEAR_PT = 4.0;
 // ...and it is SCALED, which on a sidebar sheet took it under two points —
 // less than the halo, and two names a hair apart read as one line whatever
 // the scale is.  Four points of design or two and a half of paper, whichever
-// is the larger.  Where that costs a name, the name becomes a numeral, which
-// is the compact sheet's answer to exactly this question.
+// is the larger.  Where that costs a name, the hill is its red dot alone,
+// which is the compact sheet's answer to exactly this question.
 const SUMMIT_CLEAR_MIN_PT = 2.5;
 // A dot this heavy is a note the reader is meant to be able to look at, so a
 // summit name that covers its disc has hidden something, not merely crossed
 // some ink.
 const SUMMIT_COVER_MIN_DEG = 3;
 const SUMMIT_DIST_PENALTY = 0.06;
-const SUMMIT_DIR_PENALTY = 0.15;
+// Two per step down SUMMIT_LABEL_ORDER, where it was 0.15.  At 0.15 the
+// order was a tie-breaker: a name went beneath its dot only when beneath was
+// as clean as anywhere else, which on a summit — the densest place on its
+// hill — it seldom is, and one name in six ended up under its dot.  At two,
+// beneath at the third rung (fifty design points down) still beats beside at
+// the dot, and a name walks down away from the crowd before it walks round
+// it; the ambiguity terms, which are far larger, still refuse a name that
+// walks into another summit's country.
+const SUMMIT_DIR_PENALTY = 2.0;
 const SUMMIT_AMBIG_RATIO = 1.6;
 const SUMMIT_AMBIG_PENALTY = 400.0;
 const SUMMIT_TOWARD_PENALTY = 6.0;
@@ -758,8 +1007,13 @@ function breather(hooks) {
  * and every dot came out NaN and the reader got a blank sheet with nothing
  * said.  The own-property test is belt and braces on top: a note path always
  * ends in `.md` and so can never BE `__proto__`, but a map read from a file is
- * not the place to rely on that.
+ * not the place to rely on that.  A finite number can still be absurd: a
+ * note at 1e300 is finite, and it stretches the warm start's bounding box
+ * until every other note lies on one point — so a coordinate beyond
+ * SAVED_POSITION_MAX (layout units run to a few tens) is no position either,
+ * and the note is placed as a new one.
  */
+const SAVED_POSITION_MAX = 1e6;
 function savedPosition(prev, path) {
   if (!prev || typeof prev !== "object") return null;
   if (!Object.prototype.hasOwnProperty.call(prev, path)) return null;
@@ -768,6 +1022,7 @@ function savedPosition(prev, path) {
   const x = p[0], y = p[1];
   if (typeof x !== "number" || typeof y !== "number") return null;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (Math.abs(x) > SAVED_POSITION_MAX || Math.abs(y) > SAVED_POSITION_MAX) return null;
   return [x, y];
 }
 
@@ -779,6 +1034,21 @@ function hasSavedPositions(prev) {
     if (savedPosition(prev, k)) return true;
   }
   return false;
+}
+
+/** ...and how far the saved positions spread: the larger side of their
+ *  bounding box, or 0 when there are none. */
+function savedExtent(prev) {
+  let lox = Infinity, hix = -Infinity, loy = Infinity, hiy = -Infinity;
+  for (const k in prev) {
+    const p = savedPosition(prev, k);
+    if (!p) continue;
+    if (p[0] < lox) lox = p[0];
+    if (p[0] > hix) hix = p[0];
+    if (p[1] < loy) loy = p[1];
+    if (p[1] > hiy) hiy = p[1];
+  }
+  return hix >= lox ? Math.max(hix - lox, hiy - loy) : 0;
 }
 
 /* ----------------------------------------------------------------------
@@ -871,10 +1141,35 @@ function buildGraph(input, options) {
  * milliseconds; laying out five thousand notes to discover that nothing
  * changed does not.
  */
+// The layout recipe's version.  A saved map was drawn by SOME version of this
+// pipeline, and a warm start holds what it already has nearly still — so a
+// new recipe warmed from an old map would keep the old shape for good, and
+// the reader would never see what the update did until they thought to
+// redraw from scratch.  The view writes this number into the cache beside
+// the positions and warms only from a cache that carries the same one.  It
+// is NOT part of the graph's fingerprint: the fingerprint says whether the
+// vault changed, and a vault that changed is exactly what a warm start is
+// for.  Bumped whenever the recipe changes what a cold run draws:
+//   1  the recipe up to 0.2.0
+//   2  the boundary pull, satellites reeled in, the kernel-relative islet floor
+const LAYOUT_RECIPE = 2;
+
 function hashGraph(g, exclude) {
   return fnv1a(g.files.map(function (f) { return f.path; }).join(NUL) + "|" +
     g.edges.map(function (e) { return e[0] + ">" + e[1]; }).join(",") + "|" +
     JSON.stringify(exclude || []));
+}
+
+/** A fingerprint of a saved layout (path -> [x, y]), key order aside: what
+ *  the cache records beside the positions it writes, so that positions
+ *  edited by hand or mangled by a sync since are never taken as a finished
+ *  layout (computeMap's reuse). */
+function layoutChecksum(positions) {
+  if (!positions || typeof positions !== "object") return "";
+  const keys = [];
+  for (const k in positions) if (Object.prototype.hasOwnProperty.call(positions, k)) keys.push(k);
+  keys.sort();
+  return fnv1a(keys.map(function (k) { return k + NUL + JSON.stringify(positions[k]); }).join(NUL));
 }
 
 /** ...from the raw input, for a caller that has no model yet. */
@@ -1246,6 +1541,29 @@ async function optimizeLayout(pos, graph, nEpochs, rng, lr0, hooks, progressBase
 
   for (let epoch = 0; epoch < nEpochs; epoch++) {
     const alpha = lr0 * (1.0 - epoch / nEpochs);
+    // The boundary pull (see SGD_HULL_PULL): the centroid and the RMS radius
+    // are re-read every epoch, so the boundary follows the cloud in as the
+    // outliers arrive.  Mobility applies as it does to every other step, so
+    // a warm start's known notes are held as still by this as by the rest.
+    {
+      let cx = 0, cy = 0;
+      for (let i = 0; i < n; i++) { cx += pos[i * 2]; cy += pos[i * 2 + 1]; }
+      cx /= n; cy /= n;
+      let r2 = 0;
+      for (let i = 0; i < n; i++) {
+        const dx = pos[i * 2] - cx, dy = pos[i * 2 + 1] - cy;
+        r2 += dx * dx + dy * dy;
+      }
+      const R = SGD_HULL_RADIUS * Math.sqrt(r2 / n);
+      for (let i = 0; i < n; i++) {
+        const dx = pos[i * 2] - cx, dy = pos[i * 2 + 1] - cy;
+        const r = Math.hypot(dx, dy);
+        if (r <= R) continue;
+        const k = SGD_HULL_PULL * (r - R) / r * alpha * (mobility ? mobility[i] : 1);
+        pos[i * 2] -= k * dx;
+        pos[i * 2 + 1] -= k * dy;
+      }
+    }
     for (let e = 0; e < head.length; e++) {
       if ((e & 8191) === 0) await breathe();
       if (eps[e] <= 0 || nextSample[e] > epoch) continue;
@@ -1312,14 +1630,24 @@ async function optimizeLayout(pos, graph, nEpochs, rng, lr0, hooks, progressBase
  *  above it.  Mirroring x flips the first clause and mirroring y the second,
  *  and neither clause can see the other's axis, so exactly one state passes.
  */
-function orient(pos, degTotal, order) {
+function orient(pos, degTotal, order, subset) {
   const n = pos.length / 2;
   if (n < 2) return pos;
+  // The axes are read off `subset` when there is one — the mainland, without
+  // its satellites: a clump three widths out at sea would otherwise BE the
+  // long axis, and the mainland would be turned to suit a thing the packer is
+  // about to bring in.  The transform is applied to every note regardless.
+  const over = subset && subset.length >= 2 ? subset : null;
+  const cnt = over ? over.length : n;
   let mx = 0, my = 0;
-  for (let i = 0; i < n; i++) { mx += pos[i * 2]; my += pos[i * 2 + 1]; }
-  mx /= n; my /= n;
+  for (let k = 0; k < cnt; k++) {
+    const i = over ? over[k] : k;
+    mx += pos[i * 2]; my += pos[i * 2 + 1];
+  }
+  mx /= cnt; my /= cnt;
   let sxx = 0, sxy = 0, syy = 0;
-  for (let i = 0; i < n; i++) {
+  for (let k = 0; k < cnt; k++) {
+    const i = over ? over[k] : k;
     const x = pos[i * 2] - mx, y = pos[i * 2 + 1] - my;
     sxx += x * x; sxy += x * y; syy += y * y;
   }
@@ -1380,6 +1708,365 @@ function fittedFrameArea(lox, hix, loy, hiy) {
   const a = clamp(Math.round((W / H) / FRAME_ASPECT_STEP) * FRAME_ASPECT_STEP,
     FRAME_ASPECT_MIN, FRAME_ASPECT_MAX);
   return Math.max(W, a * H) * Math.max(H, W / a);
+}
+
+/**
+ * Read one component as terrain and split off what stands out at sea.
+ *
+ * The density is the terrain's own — Scott's bandwidth on the same factor —
+ * but ISOTROPIC: the terrain reads its bandwidth per axis off the fitted
+ * frame, and on a cloud stretched by its satellites that kernel is four
+ * times wider than it is tall, which is a kernel that bridges a satellite
+ * along the very axis it lies on.  The land above the coast level is
+ * flood-filled into regions; the region holding the most notes is the
+ * mainland, and a note in no region is a stray.  A region or stray none of
+ * whose notes comes within `gapFrac` of the mainland's height of any
+ * mainland note is a satellite; anything nearer stays part of the mainland,
+ * isthmus and all.
+ *
+ * `pos` is the component's own layout.  Returns null when nothing stands
+ * apart, else the groups as indices into `pos`: the mainland first, then the
+ * satellites and strays, largest first.  Deterministic in the input.
+ */
+function splitSatellites(pos, gapFrac) {
+  const m = pos.length / 2;
+  if (m < SATELLITE_MIN_NOTES) return null;
+  let lox = Infinity, hix = -Infinity, loy = Infinity, hiy = -Infinity, mx = 0, my = 0;
+  for (let i = 0; i < m; i++) {
+    const x = pos[i * 2], y = pos[i * 2 + 1];
+    if (x < lox) lox = x;
+    if (x > hix) hix = x;
+    if (y < loy) loy = y;
+    if (y > hiy) hiy = y;
+    mx += x; my += y;
+  }
+  mx /= m; my /= m;
+  let vx = 0, vy = 0;
+  for (let i = 0; i < m; i++) { vx += (pos[i * 2] - mx) ** 2; vy += (pos[i * 2 + 1] - my) ** 2; }
+  const sigma = BANDWIDTH_FACTOR * Math.pow(m, -1 / 6) *
+    Math.sqrt((vx + vy) / (2 * Math.max(m - 1, 1)));
+  if (!(sigma > 0) || !isFinite(sigma)) return null;
+  const long = Math.max(hix - lox, hiy - loy, 1e-9);
+  const cell = Math.max(sigma / SATELLITE_CELLS_PER_SIGMA, long / SATELLITE_GRID_MAX);
+  const sc = sigma / cell;                          // the kernel, in cells
+  const pad = Math.ceil(KERNEL_TRUNCATION * sc) + 1;
+  const nx = Math.ceil((hix - lox) / cell) + 2 * pad + 2;
+  const ny = Math.ceil((hiy - loy) / cell) + 2 * pad + 2;
+  const ox = lox - pad * cell, oy = loy - pad * cell;
+  const z = new Float32Array(nx * ny);
+  const cellOf = new Int32Array(m);
+  for (let i = 0; i < m; i++) {
+    const fx = (pos[i * 2] - ox) / cell, fy = (pos[i * 2 + 1] - oy) / cell;
+    const c0 = Math.floor(fx), r0 = Math.floor(fy);
+    const tx = fx - c0, ty = fy - r0;
+    z[r0 * nx + c0] += (1 - tx) * (1 - ty);
+    z[r0 * nx + c0 + 1] += tx * (1 - ty);
+    z[(r0 + 1) * nx + c0] += (1 - tx) * ty;
+    z[(r0 + 1) * nx + c0 + 1] += tx * ty;
+    cellOf[i] = Math.round(fy) * nx + Math.round(fx);
+  }
+  // Zero outside the grid is exact here: the cloud is padded by the whole
+  // kernel, so no note's mass reaches the edge.
+  const rho = blurSeparable(z, nx, ny, sc, sc);
+  let top = 0;
+  for (let i = 0; i < rho.length; i++) if (rho[i] > top) top = rho[i];
+  const coast = SATELLITE_LEVEL * top;
+
+  const label = new Int32Array(nx * ny).fill(-1);
+  let regions = 0;
+  const stack = [];
+  for (let seed = 0; seed < nx * ny; seed++) {
+    if (rho[seed] < coast || label[seed] >= 0) continue;
+    label[seed] = regions;
+    stack.push(seed);
+    while (stack.length) {
+      const q = stack.pop();
+      const r = (q / nx) | 0, c = q - r * nx;
+      if (c > 0 && label[q - 1] < 0 && rho[q - 1] >= coast) { label[q - 1] = regions; stack.push(q - 1); }
+      if (c < nx - 1 && label[q + 1] < 0 && rho[q + 1] >= coast) { label[q + 1] = regions; stack.push(q + 1); }
+      if (r > 0 && label[q - nx] < 0 && rho[q - nx] >= coast) { label[q - nx] = regions; stack.push(q - nx); }
+      if (r < ny - 1 && label[q + nx] < 0 && rho[q + nx] >= coast) { label[q + nx] = regions; stack.push(q + nx); }
+    }
+    regions++;
+  }
+  if (regions === 0) return null;
+  const regionOf = new Int32Array(m);
+  const counts = new Int32Array(regions);
+  for (let i = 0; i < m; i++) {
+    regionOf[i] = label[cellOf[i]];
+    if (regionOf[i] >= 0) counts[regionOf[i]]++;
+  }
+  let main = 0;
+  for (let r = 1; r < regions; r++) if (counts[r] > counts[main]) main = r;
+  if (counts[main] === m) return null;
+
+  // The gap is measured against the mainland's HEIGHT, as the islet clearance
+  // is — the giant's own height would include the satellites being judged.
+  let mlo = Infinity, mhi = -Infinity;
+  for (let i = 0; i < m; i++) {
+    if (regionOf[i] !== main) continue;
+    const y = pos[i * 2 + 1];
+    if (y < mlo) mlo = y;
+    if (y > mhi) mhi = y;
+  }
+  const gapMin = gapFrac * Math.max(mhi - mlo, 1e-9);
+  const prox = proximity(gapMin);
+  for (let i = 0; i < m; i++) if (regionOf[i] === main) prox.add(pos[i * 2], pos[i * 2 + 1]);
+  const nearMainland = function (i) { return prox.near(pos[i * 2], pos[i * 2 + 1]); };
+  // A region stands apart only if EVERY note of it does: one note inside the
+  // gap is an isthmus, and a region joined by an isthmus is mainland.
+  const apart = new Uint8Array(regions).fill(1);
+  apart[main] = 0;
+  for (let i = 0; i < m; i++) {
+    const r = regionOf[i];
+    if (r < 0 || r === main || !apart[r]) continue;
+    if (nearMainland(i)) apart[r] = 0;
+  }
+  const mainland = [];
+  const byRegion = new Map();
+  const strays = [];
+  for (let i = 0; i < m; i++) {
+    const r = regionOf[i];
+    if (r === main || (r >= 0 && !apart[r])) { mainland.push(i); continue; }
+    if (r < 0) {
+      if (nearMainland(i)) mainland.push(i); else strays.push([i]);
+      continue;
+    }
+    let arr = byRegion.get(r);
+    if (!arr) { arr = []; byRegion.set(r, arr); }
+    arr.push(i);
+  }
+  // Two satellites within a channel of each other are one satellite.  A lone
+  // note just off a clump is a stray to the flood fill — its own bump never
+  // reaches the coast level — and reeled on its own it finds every bearing
+  // blocked by the clump it belongs with, and is left where it was; a later
+  // run, with the clump put back and the layout's jitter different, finds a
+  // way through and moves it three channels at once.  Moored to the clump it
+  // moves with the clump, once.
+  const others = mergeWithinGap(pos, Array.from(byRegion.values()).concat(strays), gapMin);
+  if (!others.length) return null;
+  others.sort(function (a, b) { return b.length - a.length || a[0] - b[0]; });
+  return [mainland].concat(others);
+}
+
+/** Union the groups any two of whose notes come within `gap` of each other.
+ *  Deterministic: the bins, the unions and the output order all follow the
+ *  input order. */
+function mergeWithinGap(pos, groups, gap) {
+  const k = groups.length;
+  if (k < 2) return groups;
+  const parent = new Int32Array(k);
+  for (let g = 0; g < k; g++) parent[g] = g;
+  const find = function (a) {
+    while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+    return a;
+  };
+  const bins = new Map();
+  const key = function (bx, by) { return bx + "," + by; };
+  for (let g = 0; g < k; g++) {
+    for (let t = 0; t < groups[g].length; t++) {
+      const i = groups[g][t];
+      const kk = key(Math.floor(pos[i * 2] / gap), Math.floor(pos[i * 2 + 1] / gap));
+      let arr = bins.get(kk);
+      if (!arr) { arr = []; bins.set(kk, arr); }
+      arr.push(i, g);
+    }
+  }
+  const g2 = gap * gap;
+  for (let g = 0; g < k; g++) {
+    for (let t = 0; t < groups[g].length; t++) {
+      const i = groups[g][t];
+      const x = pos[i * 2], y = pos[i * 2 + 1];
+      const bx = Math.floor(x / gap), by = Math.floor(y / gap);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const arr = bins.get(key(bx + dx, by + dy));
+          if (!arr) continue;
+          for (let q = 0; q < arr.length; q += 2) {
+            const h = arr[q + 1];
+            if (h === g) continue;
+            const ex = x - pos[arr[q] * 2], ey = y - pos[arr[q] * 2 + 1];
+            if (ex * ex + ey * ey < g2) {
+              const ra = find(g), rb = find(h);
+              if (ra !== rb) parent[ra] = rb;
+            }
+          }
+        }
+      }
+    }
+  }
+  const out = new Map();
+  for (let g = 0; g < k; g++) {
+    const r = find(g);
+    if (!out.has(r)) out.set(r, []);
+    const acc = out.get(r);
+    for (let t = 0; t < groups[g].length; t++) acc.push(groups[g][t]);
+  }
+  const list = Array.from(out.values());
+  for (let g = 0; g < list.length; g++) list[g].sort(function (a, b) { return a - b; });
+  return list;
+}
+
+/** Points binned at `cell`, answering "is any of them within `cell` of
+ *  here" in nine bins.  Both the split above and the reel below ask it. */
+function proximity(cell) {
+  const bins = new Map();
+  const key = function (bx, by) { return bx + "," + by; };
+  const c2 = cell * cell;
+  return {
+    add: function (x, y) {
+      const k = key(Math.floor(x / cell), Math.floor(y / cell));
+      let arr = bins.get(k);
+      if (!arr) { arr = []; bins.set(k, arr); }
+      arr.push(x, y);
+    },
+    near: function (x, y) {
+      const bx = Math.floor(x / cell), by = Math.floor(y / cell);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const arr = bins.get(key(bx + dx, by + dy));
+          if (!arr) continue;
+          for (let k = 0; k < arr.length; k += 2) {
+            const ex = x - arr[k], ey = y - arr[k + 1];
+            if (ex * ex + ey * ey < c2) return true;
+          }
+        }
+      }
+      return false;
+    }
+  };
+}
+
+/**
+ * Reel the satellites in to the coast.
+ *
+ * `groups` is what splitSatellites returned, in GLOBAL indices; `coords` is
+ * the whole layout and is changed in place.  Each satellite, largest first,
+ * is translated rigidly along its tether — the line from its nearest note to
+ * the nearest MAINLAND note — a quarter-channel at a time, as far as it can
+ * go while a full channel (SATELLITE_GAP_FRAC of the mainland's height)
+ * still separates every note of it from everything already on the map: the
+ * mainland, and the satellites reeled before it.  The tether is to the
+ * mainland and not to the nearest note of any kind, because tethered that
+ * way a second satellite moored to the first and a third to the second, and
+ * the sheet grew a chain reaching back out to where the farthest had been.
+ * When the straight tether is blocked short of the coast — by a headland or
+ * by an earlier satellite — the bearings of SATELLITE_FAN_DEG either side of
+ * it are tried and the one that ends nearest the mainland wins, the straight
+ * tether on a tie.  A satellite already within a channel of the coast does
+ * not move, which is what makes the reel idempotent across warm starts.
+ * `saved` (the reader's saved map, or null) first puts a returning satellite
+ * back where it stood, exactly as a returning islet is put back — and a
+ * returning satellite is then reeled only if nothing already on the map, the
+ * mainland or a satellite reeled before it, lies within SATELLITE_STAY_CHANNELS
+ * of it.  Against everything placed and not the mainland alone, because a
+ * pair moored beside a clump is a channel from the clump whichever way the
+ * clump reads this run — mainland or satellite — and a run that merely reads
+ * the coast a little differently must not move it.
+ */
+function reelSatellites(coords, groups, saved, nodes) {
+  const main = groups[0];
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < main.length; k++) {
+    const y = coords[main[k] * 2 + 1];
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
+  }
+  const gap = SATELLITE_GAP_FRAC * Math.max(hi - lo, 1e-9);
+  const prox = proximity(gap);
+  for (let k = 0; k < main.length; k++) prox.add(coords[main[k] * 2], coords[main[k] * 2 + 1]);
+  const placed = main.slice();
+
+  for (let g = 1; g < groups.length; g++) {
+    const grp = groups[g];
+    let back = false;
+    if (saved) {
+      let sx = 0, sy = 0, qx = 0, qy = 0, cnt = 0;
+      for (let k = 0; k < grp.length; k++) {
+        const i = grp[k];
+        const p = savedPosition(saved, nodes[i].path);
+        if (!p) continue;
+        sx += p[0]; sy += p[1]; qx += coords[i * 2]; qy += coords[i * 2 + 1]; cnt++;
+      }
+      if (cnt) {
+        back = true;
+        const tx = (sx - qx) / cnt, ty = (sy - qy) / cnt;
+        for (let k = 0; k < grp.length; k++) { coords[grp[k] * 2] += tx; coords[grp[k] * 2 + 1] += ty; }
+      }
+    }
+    // The tether: the nearest pair between this satellite and the mainland.
+    const toMainland = function (ox, oy) {
+      let best = Infinity, bi = -1, bj = -1;
+      for (let a = 0; a < grp.length; a++) {
+        const i = grp[a];
+        const x = coords[i * 2] + ox, y = coords[i * 2 + 1] + oy;
+        for (let b = 0; b < main.length; b++) {
+          const j = main[b];
+          const ex = x - coords[j * 2], ey = y - coords[j * 2 + 1];
+          const d2 = ex * ex + ey * ey;
+          if (d2 < best) { best = d2; bi = i; bj = j; }
+        }
+      }
+      return { d: Math.sqrt(best), i: bi, j: bj };
+    };
+    const tether = toMainland(0, 0);
+    let stay = false;
+    if (back) {
+      const reach2 = (SATELLITE_STAY_CHANNELS * gap) * (SATELLITE_STAY_CHANNELS * gap);
+      let best = Infinity;
+      for (let a = 0; a < grp.length && best > reach2; a++) {
+        const i = grp[a];
+        const x = coords[i * 2], y = coords[i * 2 + 1];
+        for (let b = 0; b < placed.length; b++) {
+          const j = placed[b];
+          const ex = x - coords[j * 2], ey = y - coords[j * 2 + 1];
+          const d2 = ex * ex + ey * ey;
+          if (d2 < best) best = d2;
+        }
+      }
+      stay = best <= reach2;
+    }
+    if (!stay && tether.i >= 0 && tether.d > gap) {
+      const tx = (coords[tether.j * 2] - coords[tether.i * 2]) / tether.d;
+      const ty = (coords[tether.j * 2 + 1] - coords[tether.i * 2 + 1]) / tether.d;
+      const step = SATELLITE_REEL_STEP * gap;
+      const clearAt = function (ox, oy) {
+        for (let a = 0; a < grp.length; a++) {
+          const i = grp[a];
+          if (prox.near(coords[i * 2] + ox, coords[i * 2 + 1] + oy)) return false;
+        }
+        return true;
+      };
+      // Walk out along a bearing while the channel holds; the reach is the
+      // tether's own length, past which the bearing has missed the coast.
+      const reel = function (ux, uy) {
+        let t = 0;
+        while (t + step <= tether.d && clearAt((t + step) * ux, (t + step) * uy)) t += step;
+        return t;
+      };
+      let won = null;
+      for (let f = 0; f < SATELLITE_FAN_DEG.length; f++) {
+        const th = SATELLITE_FAN_DEG[f] * Math.PI / 180;
+        const ux = tx * Math.cos(th) - ty * Math.sin(th);
+        const uy = tx * Math.sin(th) + ty * Math.cos(th);
+        const t = reel(ux, uy);
+        const left = toMainland(t * ux, t * uy).d;
+        if (won === null || left < won.left - 1e-12) won = { left: left, ox: t * ux, oy: t * uy };
+        // The straight tether reaching the channel is the answer; no bearing
+        // can do better than a channel, and the fan is only for when it is
+        // blocked.
+        if (f === 0 && left <= gap + step + 1e-12) break;
+      }
+      for (let a = 0; a < grp.length; a++) {
+        coords[grp[a] * 2] += won.ox;
+        coords[grp[a] * 2 + 1] += won.oy;
+      }
+    }
+    for (let a = 0; a < grp.length; a++) {
+      prox.add(coords[grp[a] * 2], coords[grp[a] * 2 + 1]);
+      placed.push(grp[a]);
+    }
+  }
 }
 
 /**
@@ -1748,6 +2435,25 @@ function normaliseComponentScales(coords, groups) {
   }
 }
 
+/** The islet clearance floor for THIS sheet, in map units — see
+ *  COMPONENT_CLEARANCE_SIGMAS.  `coords` are the fitted coordinates of every
+ *  placed note, `bandwidthFactor` the run's own. */
+function clearanceFloor(coords, bandwidthFactor) {
+  const n = coords.length / 2;
+  if (n < 2) return COMPONENT_CLEARANCE_MAP;
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += coords[i * 2]; my += coords[i * 2 + 1]; }
+  mx /= n; my /= n;
+  let vx = 0, vy = 0;
+  for (let i = 0; i < n; i++) {
+    vx += (coords[i * 2] - mx) ** 2;
+    vy += (coords[i * 2 + 1] - my) ** 2;
+  }
+  const sd = Math.sqrt(Math.max(vx, vy) / (n - 1));
+  const sigma = bandwidthFactor * Math.pow(n, -1 / 6) * sd;
+  return clamp(COMPONENT_CLEARANCE_SIGMAS * sigma, COMPONENT_CLEARANCE_MAP_MIN, COMPONENT_CLEARANCE_MAP);
+}
+
 /** Scale uniformly (equal aspect) and centre inside the map frame. */
 function fitFrame(coords, frameW, margin) {
   const n = coords.length / 2;
@@ -1782,8 +2488,17 @@ function fitFrame(coords, frameW, margin) {
 // ladder exists to prevent, arrived at by a different road.  So the ladder is
 // sticky: a run that knows the previous frame keeps it unless the cloud has
 // asked to move by more than three quarters of a rung.
+//
+// One and a quarter rungs now.  Three quarters held while the floor was 1.3
+// and every round cloud was clamped to it; with the floor at 1.1 a round
+// cloud sits on the ladder proper, and the slow outward ratchet of its islets
+// — a returning islet steps out when a coast creeps toward it and never steps
+// back — walked the aspect across three quarters of a rung in six warm runs,
+// and the refit moved an islet an eleventh of the sheet.  A frame a rung
+// wider than a cloud asks for costs a band of paper; a refit costs the
+// reader the map they knew.
 const FRAME_ASPECT_STEP = 0.1;
-const FRAME_ASPECT_HYSTERESIS = 0.75;
+const FRAME_ASPECT_HYSTERESIS = 1.25;
 
 /** The frame aspect the cloud itself asks for, snapped to the ladder and
  *  clamped so no vault can ask for a square or a letterbox. */
@@ -1925,6 +2640,35 @@ function terrainLevels(seaLevel, bands) {
   return out;
 }
 
+/** The reader's level count as the model will use it: a whole number within
+ *  the slider's range, or the default for anything that is not a number — a
+ *  hand-edited data.json must not reach terrainLevels as "many". */
+function contourLevels(v) {
+  // Only a number or a numeric string counts; null, a boolean and an empty
+  // string are not "zero levels", they are no answer.
+  const n = typeof v === "number" || (typeof v === "string" && v.trim() !== "") ? +v : NaN;
+  if (!Number.isFinite(n)) return CONTOUR_LEVELS_DEFAULT;
+  return clamp(Math.round(n), CONTOUR_LEVELS_MIN, CONTOUR_LEVELS_MAX);
+}
+
+/** Re-cut a finished model's terrain into `bands` levels: the band edges and
+ *  the contour lines only.  The grid, the layout, the peaks, their centres
+ *  and their anchors are untouched, so a slider that asks for a finer or a
+ *  coarser web moves nothing but the lines — the summit centre's tent has
+ *  its own fixed band (TENT_BANDS).  Wants the UPRIGHT model: the rotated
+ *  copy is a view of it and is rebuilt from it (rotateModel). */
+function rebandModel(model, bands) {
+  if (!model || !model.grid || !Array.isArray(model.levels)) return model;
+  if (model.rotated) throw new Error("rebandModel: the upright model, not its rotated copy");
+  const n = contourLevels(bands);
+  const levels = terrainLevels(model.seaLevel, n);
+  const drawn = model.counts && model.counts.placed > 0 && model.grid.z && model.grid.z.length > 0;
+  model.levels = levels;
+  model.contours = drawn ? buildContours(model.grid, model.frameW, levels) : [];
+  if (model.params) model.params.bands = n;
+  return model;
+}
+
 /* -- peaks -------------------------------------------------------------- */
 
 /** Sliding-window maximum along one axis; two passes make the 2-D filter. */
@@ -1964,8 +2708,28 @@ function maxFilter2D(z, nx, ny, size) {
  * hill.  A handful of notes packed very tightly raises a real but meaningless
  * bump, and naming it would put a summit on the sheet with the authority of a
  * region and the evidence of five notes.
+ *
+ * On a warm run the summits the reader saw last time are INCUMBENTS.  Greedy
+ * merging is a knife edge: two tops within a per cent of each other swap
+ * places in the order as the layout settles by thousandths, and the lower is
+ * merged into the higher — so a warm run with nothing changed dropped one
+ * summit and named another, and on a real vault a summit's name and dot moved
+ * a fifth of the frame.  Two neighbouring tops that drift across the merge
+ * distance do the same, and so does a small top that a moving spike stops
+ * shadowing.  So `saved` (anchor path -> the top of the summit it anchored
+ * last run, frame units) marks the candidate nearest each saved top, within the
+ * merge distance, as an incumbent, and an incumbent (i) is taken in the order
+ * as if PEAK_STAY_BONUS taller, so it is cut at MAX_PEAKS only by a challenger
+ * taller than that and a lower newcomer beside it merges into it rather than
+ * the other way round; (ii) merges into another incumbent only nearer than
+ * the merge distance over SUMMIT_STAY_RADIUS_FRAC; and (iii) swallows a
+ * newcomer out to the merge distance times it.  Leaving takes farther than
+ * joining, as it does for the anchors.  The bonus is in the ORDER only: `val`
+ * stays the true density, which is what the summit heights and the tops'
+ * centres read.  A cold run has no saved tops and no incumbents, and gets the
+ * plain greedy answer.
  */
-function findPeaks(grid, coords, frameW, minNotes) {
+function findPeaks(grid, coords, frameW, minNotes, saved) {
   const { nx, ny, z } = grid;
   const filtered = maxFilter2D(z, nx, ny, PEAK_FILTER_CELLS);
   const dx = frameW / (nx - 1), dy = FRAME_H / (ny - 1);
@@ -1974,10 +2738,26 @@ function findPeaks(grid, coords, frameW, minNotes) {
     for (let c = 0; c < nx; c++) {
       const v = z[r * nx + c];
       if (v !== filtered[r * nx + c] || v <= PEAK_FLOOR) continue;
-      cands.push({ val: v, x: c * dx, y: r * dy });
+      cands.push({ val: v, x: c * dx, y: r * dy, key: v, incumbent: false });
     }
   }
-  cands.sort(function (a, b) { return b.val - a.val || a.x - b.x || a.y - b.y; });
+  const spots = [];
+  if (saved && typeof saved === "object") {
+    for (const k in saved) {
+      if (!Object.prototype.hasOwnProperty.call(saved, k)) continue;
+      const s = saved[k];
+      if (Array.isArray(s) && Number.isFinite(s[0]) && Number.isFinite(s[1])) spots.push(s);
+    }
+  }
+  for (let j = 0; j < spots.length; j++) {
+    let best = null, bestD = PEAK_MERGE_DIST;
+    for (let i = 0; i < cands.length; i++) {
+      const d = Math.hypot(cands[i].x - spots[j][0], cands[i].y - spots[j][1]);
+      if (d <= bestD) { bestD = d; best = cands[i]; }
+    }
+    if (best && !best.incumbent) { best.incumbent = true; best.key = best.val * (1 + PEAK_STAY_BONUS); }
+  }
+  cands.sort(function (a, b) { return b.key - a.key || a.x - b.x || a.y - b.y; });
 
   const n = coords.length / 2;
   const merged = [];
@@ -1985,7 +2765,9 @@ function findPeaks(grid, coords, frameW, minNotes) {
     const p = cands[i];
     let near = false;
     for (let m = 0; m < merged.length; m++) {
-      if (Math.hypot(p.x - merged[m].x, p.y - merged[m].y) < PEAK_MERGE_DIST) { near = true; break; }
+      const apart = !merged[m].incumbent ? PEAK_MERGE_DIST
+        : (p.incumbent ? PEAK_MERGE_DIST / SUMMIT_STAY_RADIUS_FRAC : PEAK_MERGE_DIST * SUMMIT_STAY_RADIUS_FRAC);
+      if (Math.hypot(p.x - merged[m].x, p.y - merged[m].y) < apart) { near = true; break; }
     }
     if (near) continue;
     let onHill = 0;
@@ -1995,7 +2777,68 @@ function findPeaks(grid, coords, frameW, minNotes) {
     if (onHill < minNotes) continue;
     merged.push(p);
   }
-  return merged;
+  return merged.map(function (p) { return { val: p.val, x: p.x, y: p.y }; });
+}
+
+/**
+ * The CENTRE of each peak's top, written onto the peak as `sx`, `sy`: the
+ * centroid of the grid cells within the merge radius of the peak's highest
+ * cell and nearer to it than to any other peak (so a high saddle cannot pull
+ * two summits towards each other), each weighted by how far it rises above
+ * the floor one band below the top — max(0, z - (val - band)), a tent.  This
+ * is what the reader sees as the middle of the innermost ring, and unlike the
+ * highest cell it moves continuously with the terrain: a flat top's highest
+ * cell wanders by a twentieth of the frame when the layout settles by
+ * thousandths, while the centre of the top barely moves.  The tent is what
+ * makes it continuous.  A region that counted every cell above the floor at
+ * full weight, and only those joined to the top, jumped: on the reader's
+ * vault a shoulder crossed the floor, a hundred and sixty cells joined the
+ * region at once, and the summit's dot hopped a twentieth of the frame east
+ * and back across two edits while its notes moved a two-hundredth.  Weighted
+ * by the tent, a cell at the floor enters with nothing and grows as it rises,
+ * and a bump within the radius that the top has merged is simply part of it
+ * — no connectivity to switch on and off.  The top still dominates.  On a
+ * symmetric hill the centre is the highest cell; with no cell above the floor
+ * (a hand-built grid) it falls back to the highest cell.
+ *
+ * What the tent does not do.  It makes the centre continuous in the density
+ * field, and nothing more: the "nearer to this peak" boundary still follows
+ * the neighbouring top's highest cell, which jumps when that top is flat, and
+ * a flat top that tilts under an edit moves its centre further than its notes
+ * moved (by as much as the top's own highest cell moved).  On the fixture and
+ * the reader's vault what is left is a few hundredths of the frame per edit,
+ * and it comes from the terrain changing, not from cells flipping in and out
+ * of the region.
+ */
+function peakCentres(grid, frameW, peaks, seaLevel) {
+  const { nx, ny, z } = grid;
+  const dx = frameW / (nx - 1), dy = FRAME_H / (ny - 1);
+  const band = (1 - seaLevel) / TENT_BANDS;
+  const cr = Math.ceil(PEAK_MERGE_DIST / dx), rr = Math.ceil(PEAK_MERGE_DIST / dy);
+  for (let pi = 0; pi < peaks.length; pi++) {
+    const p = peaks[pi];
+    const c0 = clamp(Math.round(p.x / dx), 0, nx - 1), r0 = clamp(Math.round(p.y / dy), 0, ny - 1);
+    const floor = p.val - band;
+    let wsum = 0, sx = 0, sy = 0;
+    for (let r = Math.max(0, r0 - rr); r <= Math.min(ny - 1, r0 + rr); r++) {
+      for (let c = Math.max(0, c0 - cr); c <= Math.min(nx - 1, c0 + cr); c++) {
+        const w = z[r * nx + c] - floor;
+        if (!(w > 0)) continue;
+        const x = c * dx, y = r * dy;
+        const d = Math.hypot(x - p.x, y - p.y);
+        if (d > PEAK_MERGE_DIST) continue;
+        let mine = true;
+        for (let q = 0; q < peaks.length && mine; q++) {
+          if (q !== pi && Math.hypot(x - peaks[q].x, y - peaks[q].y) < d) mine = false;
+        }
+        if (!mine) continue;
+        wsum += w; sx += w * x; sy += w * y;
+      }
+    }
+    p.sx = wsum > 0 ? sx / wsum : p.x;
+    p.sy = wsum > 0 ? sy / wsum : p.y;
+  }
+  return peaks;
 }
 
 /**
@@ -2007,12 +2850,112 @@ function findPeaks(grid, coords, frameW, minNotes) {
  * tie) — and takes that note's title, so the reddest dot on each hill is
  * never left unlabelled.  Two peaks cannot share an anchor: the lower one
  * takes its next-best note.
+ *
+ * The note is then DRAWN AT the top.  Identified is not the same as
+ * placed: a hub is laid out at the centroid of its links, and a hub's links
+ * spread over several hills, while the density maximum sits over whatever
+ * packed sub-cluster of leaves raised it.  On a real vault the anchors came
+ * out anywhere from a hundredth to an eighth of the frame off their tops —
+ * nineteen points on a sidebar sheet — and the reader, who reads the big red
+ * dot as the top of the hill, saw summits that had slid down their own
+ * slopes.  So the dot goes to the top.  Only a note on the hill goes — the
+ * pool takes notes within the merge radius of the highest cell; a peak whose
+ * only candidate is the nearest note beyond the radius keeps it where it is,
+ * because moving a note across open ground to a hill it is not on would be a
+ * lie, not a correction.  "The top" is the peak's CENTRE (`sx`, `sy`,
+ * peakCentres), not the grid cell that happens to be highest: on a flat top
+ * that cell wanders by a twentieth of the frame as the layout settles by
+ * thousandths, while the centre of the top moves only as far as the terrain
+ * does.  The centre can itself sit up to a merge radius from the highest
+ * cell, on the other side of it from the note, so the move is bounded by
+ * twice the merge radius, not once (0.17 has been measured on a real vault).
+ * The pool and the merge geometry still measure from the highest cell.
+ *
+ * The terrain is NOT redrawn: it stays the honest density of the laid-out
+ * positions, and the snap happens after it.  The cost is that up to
+ * MAX_PEAKS notes are drawn a little off where their links put them, which
+ * is a smaller untruth than a summit that is not on its summit.  Each node
+ * keeps its laid-out place in `x0` / `y0`, so a re-anchor (rescoreModel) can
+ * put an old anchor back before it snaps the new one.  `p.snap` records how
+ * far the anchor moved, in map units.  The snap writes `coords` as well as the
+ * node, so the next peak's pool and the region partition below both see the
+ * anchors where they are drawn.
+ *
+ * A RETURNING anchor keeps its summit.  Without this, a hub between two
+ * nearly tied maxima is claimed by whichever comes out a hair taller this
+ * run, and the summit's name and dot trade places with nothing changed.  So
+ * `saved` (path -> the top of the summit that note anchored last run, frame
+ * units) is read first, in importance order, and a note keeps the summit of
+ * the peak P nearest its saved top while: P is free; the saved top is on P's
+ * hill (within the merge radius); the note's laid-out place is within the
+ * merge radius times SUMMIT_STAY_RADIUS_FRAC of P (leaving takes farther
+ * than joining); and no note still unclaimed on the hill now outranks it, so
+ * a re-weight or a new hub still renames the summit.  It is then snapped to
+ * P's centre like any anchor — the identity is held, never the position, so
+ * there is no drift stored up to come out in a jump.  A note that fails
+ * competes like any other, which is also what a cold run and a changed frame
+ * (the caller passes no summits) give every note.
  */
-function anchorPeaks(peaks, coords, nodes) {
+function anchorPeaks(peaks, coords, nodes, saved) {
   const n = coords.length / 2;
   const used = new Set();
+  const held = new Array(peaks.length).fill(false);
+  for (let pi = 0; pi < peaks.length; pi++) { peaks[pi].anchor = null; peaks[pi].snap = null; }
+  // Where an anchor is drawn: the peak's centre, or its highest cell on a
+  // peak that has none (a hand-built model).
+  const topOf = function (p) {
+    return Number.isFinite(p.sx) && Number.isFinite(p.sy) ? [p.sx, p.sy] : [p.x, p.y];
+  };
+  const snapTo = function (p, k) {
+    const t = topOf(p);
+    const lx = coords[k * 2], ly = coords[k * 2 + 1];
+    coords[k * 2] = t[0]; coords[k * 2 + 1] = t[1];
+    nodes[k].x = t[0]; nodes[k].y = t[1];
+    p.snap = Math.hypot(lx - t[0], ly - t[1]);
+  };
+  if (saved && typeof saved === "object" && peaks.length) {
+    const back = [];
+    for (let k = 0; k < n; k++) {
+      const path = nodes[k].path;
+      if (!Object.prototype.hasOwnProperty.call(saved, path)) continue;
+      const s = saved[path];
+      if (Array.isArray(s) && typeof s[0] === "number" && typeof s[1] === "number" &&
+        Number.isFinite(s[0]) && Number.isFinite(s[1])) back.push(k);
+    }
+    back.sort(function (a, b) { return byImportance(nodes, a, b); });
+    for (let b = 0; b < back.length; b++) {
+      const k = back[b];
+      const sx = saved[nodes[k].path][0], sy = saved[nodes[k].path][1];
+      let pi = -1, pd = Infinity;
+      for (let q = 0; q < peaks.length; q++) {
+        const d = Math.hypot(peaks[q].x - sx, peaks[q].y - sy);
+        if (d < pd) { pd = d; pi = q; }
+      }
+      const p = peaks[pi];
+      if (p.anchor !== null || pd > PEAK_MERGE_DIST) continue;
+      if (Math.hypot(coords[k * 2] - p.x, coords[k * 2 + 1] - p.y) > PEAK_MERGE_DIST * SUMMIT_STAY_RADIUS_FRAC) continue;
+      let outranked = false;
+      for (let j = 0; j < n && !outranked; j++) {
+        if (j === k || used.has(j)) continue;
+        if (Math.hypot(coords[j * 2] - p.x, coords[j * 2 + 1] - p.y) > PEAK_MERGE_DIST) continue;
+        if (byImportance(nodes, j, k) < 0) outranked = true;
+      }
+      if (outranked) continue;
+      used.add(k);
+      p.anchor = k;
+      held[pi] = true;
+      snapTo(p, k);
+    }
+  }
   for (let pi = 0; pi < peaks.length; pi++) {
     const p = peaks[pi];
+    if (held[pi]) {
+      p.name = nodes[p.anchor].title;
+      p.numeral = roman(pi);
+      p.count = 0;
+      p.size = null;
+      continue;
+    }
     const hill = [];
     let nearest = -1, nearestD = Infinity;
     for (let k = 0; k < n; k++) {
@@ -2030,12 +2973,25 @@ function anchorPeaks(peaks, coords, nodes) {
     for (let k = 0; k < pool.length; k++) {
       if (!used.has(pool[k])) { anchor = pool[k]; break; }
     }
-    if (anchor === null && pool.length) anchor = pool[0];
+    let reused = false;
+    if (anchor === null && pool.length) { anchor = pool[0]; reused = true; }
     if (anchor !== null) used.add(anchor);
+    p.snap = null;
+    if (anchor !== null) {
+      const d = Math.hypot(coords[anchor * 2] - p.x, coords[anchor * 2 + 1] - p.y);
+      // A nearest-note fallback beyond the radius stays put (snap 0), and so
+      // does a note already drawn at another peak — it has one place only.
+      if (d <= PEAK_MERGE_DIST && !reused) {
+        snapTo(p, anchor);
+      } else {
+        p.snap = 0;
+      }
+    }
     p.anchor = anchor;
     p.name = anchor === null ? "Region " + roman(pi) : nodes[anchor].title;
     p.numeral = roman(pi);
     p.count = 0;
+    p.size = null;
   }
   // `count` is how many notes call this summit's ANCHOR their nearest — the
   // honest answer to "how big is this region", and it partitions the placed
@@ -2058,6 +3014,44 @@ function anchorPeaks(peaks, coords, nodes) {
     }
   }
   return peaks;
+}
+
+/**
+ * Write each anchored summit onto its anchor note: `summit` (the peak index)
+ * and `summitSize` (0..1, the disc's place in the fifth drawnRadiusPt spreads
+ * the anchors over).  The size is the summit's RANK in the label placer's
+ * order — anchor importance, then height — stepped evenly: the first gets 1,
+ * the last 0, a lone summit 1.  Also left on the peak as `size`.  The caller
+ * clears the notes' `summit` / `summitSize` first when it reuses them.
+ */
+function assignSummits(peaks, nodes) {
+  const ranked = [];
+  for (let p = 0; p < peaks.length; p++) if (peaks[p].anchor !== null) ranked.push(p);
+  ranked.sort(function (a, b) {
+    return (nodes[peaks[b].anchor].importance || 0) - (nodes[peaks[a].anchor].importance || 0) || a - b;
+  });
+  const n = ranked.length;
+  for (let r = 0; r < n; r++) {
+    const p = ranked[r];
+    const t = n > 1 ? 1 - r / (n - 1) : 1;
+    peaks[p].size = t;
+    nodes[peaks[p].anchor].summit = p;
+    nodes[peaks[p].anchor].summitSize = t;
+  }
+}
+
+/** The top of each summit that has an anchor, by the anchor's path, in frame
+ *  units — the peak's highest cell (`x`, `y`), which is what findPeaks and
+ *  anchorPeaks measure from.  What the cache saves so the next warm run knows
+ *  which summits the reader saw and whose they were. */
+function summitSpots(peaks, nodes) {
+  const out = {};
+  for (let p = 0; p < peaks.length; p++) {
+    const a = peaks[p].anchor;
+    if (a === null || a === undefined) continue;
+    out[nodes[a].path] = [peaks[p].x, peaks[p].y];
+  }
+  return out;
 }
 
 /* -- contours ----------------------------------------------------------- */
@@ -2238,7 +3232,8 @@ function buildContours(grid, frameW, levels) {
  *   isolates[]    {path, title, folder} for notes with no resolved link
  *   grid          {nx, ny, z}  terrain, z normalised to [0, 1], row 0 at y = 0
  *   seaLevel      the density at which the coastline is drawn
- *   levels[]      the 13 band edges from seaLevel to 1
+ *   levels[]      the band edges from seaLevel to 1 — the reader's contour
+ *                  levels + 1 of them (opt.levels; CONTOUR_LEVELS_DEFAULT)
  *   contours[]    {level, kind: coast|line|index, rings: [Float32Array xy]}
  *   peaks[]       {x, y, val, anchor, name, numeral, count}
  *   folders[]     {name, count} over the placed notes, largest first
@@ -2252,6 +3247,7 @@ async function computeMap(input, options, measurer, prev, hooks) {
   const seed = opt.seed === undefined ? 42 : opt.seed | 0;
   const bandwidth = opt.bandwidth === undefined ? BANDWIDTH_FACTOR : opt.bandwidth;
   const seaLevel = opt.seaLevel === undefined ? SEA_LEVEL : opt.seaLevel;
+  const bands = contourLevels(opt.levels);
 
   h.progress("graph", 0);
   const g = buildGraph(input, opt);
@@ -2280,6 +3276,9 @@ async function computeMap(input, options, measurer, prev, hooks) {
       title: f.basename || f.path.replace(/\.md$/i, ""),
       folder: f.folder || VAULT_ROOT_KEY,
       x: 0, y: 0,
+      // The laid-out place, before a summit anchor is drawn at its peak
+      // (anchorPeaks); null until the frame fit writes it.
+      x0: null, y0: null,
       degIn: g.degIn[placedIdx[i]],
       degOut: g.degOut[placedIdx[i]],
       deg: g.degIn[placedIdx[i]] + g.degOut[placedIdx[i]],
@@ -2290,6 +3289,7 @@ async function computeMap(input, options, measurer, prev, hooks) {
       importance: 0,
       component: 0,
       summit: null,
+      summitSize: null,
       region: null
     };
   }
@@ -2310,14 +3310,52 @@ async function computeMap(input, options, measurer, prev, hooks) {
 
   /* -- the layout -------------------------------------------------------- */
   // Warm only on positions that survive validation: a saved map made entirely
-  // of junk is a cold start, not a warm one made of NaN.
-  const warm = hasSavedPositions(prev);
+  // of junk is a cold start, not a warm one made of NaN.  So is a saved map
+  // with no extent — every note on one point, as a bad sync or a hand edit
+  // can leave it: it says nothing about where anything goes, and warmed from,
+  // it pins the mainland to a point that the satellites' channel (a fraction
+  // of the mainland's height) then measures in steps of nothing.
+  const warm = hasSavedPositions(prev) && savedExtent(prev) > 1e-9;
+  // A map the reader left unchanged is the map they get back.  When the
+  // graph hashes the same as the one the saved positions were laid out for,
+  // and every note has its place, those places ARE the finished layout — the
+  // cache holds it oriented, reeled and packed — and the whole layout stage
+  // is skipped: no refinement, no satellites, no turn, no packing.  Laying an
+  // unchanged vault out again only drifts it by a few hundredths a run with
+  // nothing to show for it, and every threshold downstream is eventually
+  // crossed by a drift that never stops.  A changed vault is what warm starts
+  // are for.  Rounded to four places in the cache, the first reuse differs
+  // from the run that saved it by half a unit in the fifth place; from then
+  // on it is a fixed point.
+  //
+  // ...but only a cache that is still what this plugin wrote.  data.json syncs
+  // and can be edited by hand, and a cache whose graph still matches but
+  // whose positions were mangled — one note flung to 1e300, all of them on
+  // one point — would otherwise be handed back forever.  So the positions
+  // must all be finite numbers, must match the fingerprint written beside
+  // them (layoutChecksum), and must still ask for the frame they were saved
+  // with.  Anything else falls through to the ordinary warm run, and the
+  // refinement is the repair.  (The frame test alone is not enough: a map at
+  // the narrowest or widest frame asks for it however badly it is mangled.)
+  let reuse = warm && typeof opt.prevHash === "string" && opt.prevHash !== "" && opt.prevHash === hash && n > 0;
+  const cached = reuse ? new Float64Array(n * 2) : null;
+  for (let i = 0; i < n && reuse; i++) {
+    const p = savedPosition(prev, nodes[i].path);
+    if (!p) { reuse = false; break; }
+    cached[i * 2] = p[0]; cached[i * 2 + 1] = p[1];
+  }
+  if (reuse && (typeof opt.prevCheck !== "string" || opt.prevCheck !== layoutChecksum(prev))) reuse = false;
+  if (reuse && Math.abs(chooseFrameWidth(cached, +opt.prevFrameW || 0) - (+opt.prevFrameW || 0)) > 1e-9) reuse = false;
   const coords = new Float64Array(n * 2);
   // Which components were warm-started from where the reader last saw them;
   // the packer moves those as little as it can, and packs the rest afresh.
   const returning = new Array(cc.groups.length).fill(false);
+  // The giant component read as terrain: its mainland, then the satellites
+  // and strays its own layout put out at sea (global indices), or null when
+  // it is one landmass.  See splitSatellites.
+  let satGroups = null;
 
-  for (let c = 0; c < cc.groups.length; c++) {
+  for (let c = 0; !reuse && c < cc.groups.length; c++) {
     if (h.cancelled()) throw new MapCancelled();
     const group = cc.groups[c];
     const m = group.length;
@@ -2363,7 +3401,9 @@ async function computeMap(input, options, measurer, prev, hooks) {
           pos[k * 2 + 1] += (rng() - 0.5) * WARM_JITTER;
         }
         const mobility = new Float64Array(m);
-        for (let k = 0; k < m; k++) mobility[k] = has[k] ? WARM_KNOWN_MOBILITY : 1;
+        for (let k = 0; k < m; k++) {
+          mobility[k] = has[k] ? WARM_KNOWN_MOBILITY / Math.sqrt(Math.max(sub[k].length, 1)) : 1;
+        }
         // Where the KNOWN notes stood before the refinement: their centroid and
         // RMS radius, the frame of reference the reader's map was drawn in.
         const knownFrame = function () {
@@ -2448,28 +3488,62 @@ async function computeMap(input, options, measurer, prev, hooks) {
         for (let k = 0; k < m; k++) { pos[k * 2] += tx; pos[k * 2 + 1] += ty; }
       }
     }
+    // The giant is read as terrain before anything else is decided about
+    // it: the land its own density draws, and which of that land stands out
+    // at sea.  Read here, in the component's own frame, because the
+    // orientation below is rigid and the regions survive it — and read on a
+    // warm start too, so a satellite the reader has already seen packed in
+    // is split off again and put back where it stood.
+    let satellites = null;
+    if (c === 0 && m > 2) {
+      satellites = splitSatellites(pos, SATELLITE_MIN_GAP * SATELLITE_GAP_FRAC);
+    }
+    const mainlandLocal = satellites ? satellites[0] : null;
     // Orientation is applied to the GIANT component only, and only on a cold
     // start: a warm start must keep the previous orientation or the whole
-    // sheet flips under the reader between two runs.
+    // sheet flips under the reader between two runs.  Its axes are the
+    // MAINLAND's: a satellite about to be packed in must not turn the sheet.
     if (c === 0 && !warm && m > 2) {
-      const order = [];
-      for (let k = 0; k < m; k++) order.push(k);
+      const order = mainlandLocal ? mainlandLocal.slice() : [];
+      if (!mainlandLocal) for (let k = 0; k < m; k++) order.push(k);
       order.sort(function (a, b) {
         return nodes[group[b]].deg - nodes[group[a]].deg ||
           (nodes[group[a]].path < nodes[group[b]].path ? -1 : 1);
       });
-      pos = orient(pos, null, order);
+      pos = orient(pos, null, order, mainlandLocal);
+      // ...and the terrain is read again in the oriented frame.  The channel
+      // is a fraction of the mainland's HEIGHT, and a turn changes the
+      // height: read before the turn, the split and the reel disagreed about
+      // what a channel was, and a satellite came out of the reel at two
+      // thirds of one.  Read again whatever the first reading found, since a
+      // region just short of the threshold before the turn may clear it after.
+      satellites = splitSatellites(pos, SATELLITE_MIN_GAP * SATELLITE_GAP_FRAC);
     }
     for (let k = 0; k < m; k++) {
       coords[group[k] * 2] = pos[k * 2];
       coords[group[k] * 2 + 1] = pos[k * 2 + 1];
     }
+    if (satellites) {
+      satGroups = satellites.map(function (g) {
+        return g.map(function (k) { return group[k]; });
+      });
+    }
   }
   h.progress("pack", 0.6);
   if (h.tick) await h.tick();
 
+  /* -- the satellites, reeled in to the coast ----------------------------- */
+  // Before the islets are packed, because they are packed around the giant
+  // and the giant is not its final shape until its satellites are home.  On
+  // a warm start each satellite is first put back where the reader's saved
+  // map has it, and a satellite that is already one channel out is left
+  // exactly there.
+  if (satGroups) reelSatellites(coords, satGroups, warm ? prev : null, nodes);
+
   /* -- pack, then frame -------------------------------------------------- */
-  if (cc.groups.length > 1) normaliseComponentScales(coords, cc.groups);
+  if (reuse) {
+    coords.set(cached);
+  } else if (cc.groups.length > 1) normaliseComponentScales(coords, cc.groups);
   const giant = cc.groups[0] || [];
   let gH = 1;
   if (giant.length) {
@@ -2480,8 +3554,14 @@ async function computeMap(input, options, measurer, prev, hooks) {
   const base = Float64Array.from(coords);
   let layout = coords, frameW = FRAME_ASPECT_MIN;
   let clearFrac = COMPONENT_CLEARANCE_FRAC;
+  let clearMap = COMPONENT_CLEARANCE_MAP;
   for (let attempt = 0; attempt < 4; attempt++) {
     layout = Float64Array.from(base);
+    if (reuse) {
+      frameW = chooseFrameWidth(layout, opt.prevFrameW);
+      if (cc.groups.length > 1) clearMap = clearanceFloor(fitFrame(layout, frameW, FRAME_MARGIN).coords, bandwidth);
+      break;
+    }
     if (cc.groups.length > 1) packComponents(layout, cc.groups, clearFrac * gH, returning);
     frameW = chooseFrameWidth(layout, warm ? opt.prevFrameW : 0);
     if (cc.groups.length <= 1) break;
@@ -2499,16 +3579,17 @@ async function computeMap(input, options, measurer, prev, hooks) {
     // cold start — which is what "Redraw from scratch" asks for — still gets
     // the strict floor, so the strict geometry is never more than one command
     // away.
-    const got = minCrossComponentDistance(fitted, cc.comp, COMPONENT_CLEARANCE_MAP);
-    if (got >= COMPONENT_CLEARANCE_MAP * (warm ? PACK_STAY_SLACK : COMPONENT_CLEARANCE_TOL)) break;
-    clearFrac *= clamp(COMPONENT_CLEARANCE_MAP * COMPONENT_CLEARANCE_AIM / Math.max(got, 1e-6),
+    clearMap = clearanceFloor(fitted, bandwidth);
+    const got = minCrossComponentDistance(fitted, cc.comp, clearMap);
+    if (got >= clearMap * (warm ? PACK_STAY_SLACK : COMPONENT_CLEARANCE_TOL)) break;
+    clearFrac *= clamp(clearMap * COMPONENT_CLEARANCE_AIM / Math.max(got, 1e-6),
       COMPONENT_RETRY_MIN, COMPONENT_RETRY_MAX);
   }
 
   // Grow the margin until the coastline closes inside the sheet.  The margin
   // is a promise about the LAND, not about the dots: the kernel is wide
   // relative to a small vault's cloud, so a cloud that sits politely inside
-  // 7 % can still raise density above sea level out at the border, where the
+  // 4 % can still raise density above sea level out at the border, where the
   // contours are sliced off flat and the coast never closes.
   let margin = FRAME_MARGIN, fit = null, grid = null;
   for (;;) {
@@ -2521,22 +3602,30 @@ async function computeMap(input, options, measurer, prev, hooks) {
     if (h.tick) await h.tick();
   }
   const mapped = fit.coords;
-  for (let i = 0; i < n; i++) { nodes[i].x = mapped[i * 2]; nodes[i].y = mapped[i * 2 + 1]; }
+  for (let i = 0; i < n; i++) {
+    nodes[i].x = nodes[i].x0 = mapped[i * 2];
+    nodes[i].y = nodes[i].y0 = mapped[i * 2 + 1];
+  }
 
   h.progress("terrain", 0.75);
   if (h.tick) await h.tick();
 
   /* -- peaks, contours --------------------------------------------------- */
   const minNotes = clamp(Math.round(MIN_SUMMIT_NOTES_FRAC * n), MIN_SUMMIT_NOTES_LO, MIN_SUMMIT_NOTES_HI);
-  let peaks = n ? findPeaks(grid, mapped, frameW, minNotes) : [];
-  peaks = anchorPeaks(peaks, mapped, nodes);
-  for (let p = 0; p < peaks.length; p++) {
-    if (peaks[p].anchor !== null) nodes[peaks[p].anchor].summit = p;
-  }
+  // Where the summits stood last run, for the peaks' incumbency (findPeaks)
+  // and the returning anchors (anchorPeaks).  The spots are frame
+  // coordinates: a frame of another width rescales everything, and then there
+  // is nothing to return to.
+  const prevSummits = warm && opt.prevSummits && typeof opt.prevSummits === "object" &&
+    Math.abs(frameW - (+opt.prevFrameW || 0)) < 1e-9 ? opt.prevSummits : null;
+  let peaks = n ? findPeaks(grid, mapped, frameW, minNotes, prevSummits) : [];
+  peakCentres(grid, frameW, peaks, seaLevel);
+  peaks = anchorPeaks(peaks, mapped, nodes, prevSummits);
+  assignSummits(peaks, nodes);
 
   h.progress("contours", 0.85);
   if (h.tick) await h.tick();
-  const levels = terrainLevels(seaLevel, TERRAIN_BANDS);
+  const levels = terrainLevels(seaLevel, bands);
   const contours = n ? buildContours(grid, frameW, levels) : [];
 
   /* -- bookkeeping ------------------------------------------------------- */
@@ -2574,9 +3663,15 @@ async function computeMap(input, options, measurer, prev, hooks) {
     peaks: peaks.map(function (p) {
       return {
         x: p.x, y: p.y, val: p.val, anchor: p.anchor,
-        name: p.name, numeral: p.numeral, count: p.count
+        name: p.name, numeral: p.numeral, count: p.count, size: p.size,
+        snap: p.snap, sx: p.sx, sy: p.sy
       };
     }),
+    summits: summitSpots(peaks, nodes),
+    // The saved summits this layout was anchored against (or null), kept so
+    // that a re-weight (rescoreModel) anchors against the very same ones and
+    // the default weights give back the very picture the layout drew.
+    returningSummits: prevSummits,
     folders: folders,
     layoutPositions: layoutPositions,
     hash: hash,
@@ -2585,12 +3680,15 @@ async function computeMap(input, options, measurer, prev, hooks) {
       seed: seed,
       bandwidth: bandwidth,
       seaLevel: seaLevel,
-      bands: TERRAIN_BANDS,
+      bands: bands,
       minSummitNotes: minNotes,
       mergeDist: PEAK_MERGE_DIST,
+      summitSnapMax: peaks.reduce(function (m, p) { return Math.max(m, p.snap || 0); }, 0),
+      layoutReused: reuse,
       peakFloor: PEAK_FLOOR,
-      componentClearance: COMPONENT_CLEARANCE_MAP,
+      componentClearance: clearMap,
       componentClearanceFrac: clearFrac,
+      satellites: satGroups ? satGroups.length - 1 : 0,
       umap: { a: UMAP_A, b: UMAP_B, minDist: 0.30, spread: 1.0 },
       neighbors: Math.max(NEIGHBOR_K_MIN, Math.min(NEIGHBOR_K_MAX, Math.floor(NEIGHBOR_FACTOR * Math.sqrt(Math.max(n, 1))))),
       warmStart: !!warm,
@@ -2704,7 +3802,7 @@ function boxDistance(box, px, py) {
  *  N and S are centred over the dot, E and W set flush against it, and the
  *  diagonals offset on both axes at 0.8 of the radial distance, which lands
  *  their inner corner about where a cardinal box's inner edge would be. */
-function labelBoxes(x0, y0, off, w, h) {
+function labelBoxes(x0, y0, off, w, h, order) {
   const d = off * 0.8;
   const centres = {
     E: [x0 + off + w / 2, y0],
@@ -2716,7 +3814,7 @@ function labelBoxes(x0, y0, off, w, h) {
     SE: [x0 + d + w / 2, y0 - d - h / 2],
     SW: [x0 - d - w / 2, y0 - d - h / 2]
   };
-  return LABEL_ORDER.map(function (name) {
+  return (order || LABEL_ORDER).map(function (name) {
     const c = centres[name];
     return [name, [c[0] - w / 2, c[1] - h / 2, c[0] + w / 2, c[1] + h / 2]];
   });
@@ -2832,8 +3930,9 @@ function placeLabels(model, measurer, opts) {
     // the same statement as "the radius is scaled".
     areas[i] = markerAreaPt2(imp) * s * s;
     // Flannery's floor and ceiling, and the reader's dot size: the drawn
-    // radius, which is the disc the placer has to keep clear of.
-    rad[i] = P(dotRadiusPt(imp, s, dots));
+    // radius, which is the disc the placer has to keep clear of — and a
+    // summit's anchor is drawn larger than the ladder says.
+    rad[i] = P(drawnRadiusPt(nodes[i], s, dots));
     radRing[i] = rad[i] + D(DOT_RING_PT);
     if (radRing[i] > maxRadRing) maxRadRing = radRing[i];
   }
@@ -2843,7 +3942,6 @@ function placeLabels(model, measurer, opts) {
   const pad = D(LABEL_PAD_PT);
   const dotPad = D(DOT_PAD_PT);
   const summitPad = D(SUMMIT_DOT_PAD_PT);
-  const gap = D(SUMMIT_GAP_PT);
   const summitClear = Math.max(pad, P(Math.max(SUMMIT_CLEAR_PT * s, SUMMIT_CLEAR_MIN_PT)));
   const inset = 0.02 * (vp.h / FRAME_H);
   const area = [vp.x + inset, vp.y + inset, vp.x + vp.w - inset, vp.y + vp.h - inset];
@@ -2976,43 +4074,45 @@ function placeLabels(model, measurer, opts) {
     if (ax < vp.x || ax > vp.x + vp.w || ay < vp.y || ay > vp.y + vp.h) continue;
     visiblePeaks.push({
       index: p, peak: pk, x: ax, y: ay,
+      importance: pk.anchor === null ? 0 : (nodes[pk.anchor].importance || 0),
       baseOff: (pk.anchor === null ? D(4.0) : rad[pk.anchor]) + summitPad
     });
   }
-
-  // The tiny numerals a compact sheet sets beside a dot whose name had to move
-  // away, or was too small to set at all.  They are placed AFTER every summit
-  // name, so a numeral can never be the reason a name falls back.
-  const numeralQueue = [];
-  // A ring is recorded in SHEET points (the design ladder times the scale), and
-  // the threshold is a sheet measure too: fourteen points of paper is the gap
-  // at which the eye stops reading a word as attached to the dot beside it.
-  // Comparing it against a map-unit distance made every name "displaced" and
-  // gave the sheet six numerals it did not need.
-  const summitLeaderMin = COMPACT_SUMMIT_LEADER_PT;
+  // The most important summit's name is placed first and claims its paper
+  // first; height breaks a tie.  See SUMMIT_MUST_NAME.
+  visiblePeaks.sort(function (a, b) { return b.importance - a.importance || a.index - b.index; });
+  for (let si = 0; si < visiblePeaks.length; si++) visiblePeaks[si].must = si < SUMMIT_MUST_NAME;
+  // Summits marked by their red dot alone: no room for the name, or the
+  // sheet too small for names at all.  names + unmarked = the summits.
+  let unmarked = 0;
+  // A ring is recorded in SHEET points, and the compact thresholds
+  // (COMPACT_SUMMIT_SHORT_LEADER_PT, COMPACT_SUMMIT_LEADER_PT) are sheet
+  // measures too; comparing them against a map-unit distance made every name
+  // "displaced".
 
   for (let si = 0; si < visiblePeaks.length; si++) {
     const sp = visiblePeaks[si];
     const rivals = visiblePeaks.filter(function (o, k) { return k !== si; })
       .map(function (o) { return [o.x, o.y]; });
-    const num = sp.peak.numeral;
-    const text = String(sp.peak.name || "").toUpperCase();
-    const mLab = measure(text, summitPt, false, summitTracking);
-    const mNum = measure(num, summitPt, false, summitTracking);
-    // In compact the summit is its NAME, in small capitals, and nothing else:
-    // the numeral doubles the block's width for a token the details list
-    // already spells out, and a block twice as wide is a block that has to
-    // stand twice as far from the hill it names.
-    const height = compact ? (mLab.asc - mLab.desc)
-      : Math.max(mLab.asc, mNum.asc) - Math.min(mLab.desc, mNum.desc);
-    const desc = compact ? mLab.desc : Math.min(mLab.desc, mNum.desc);
-    const block = compact ? mLab.w : mNum.w + gap + mLab.w;
-    const nameOffset = compact ? 0 : mNum.w + gap;
+    // A summit is its anchor note's NAME, in the italic and the one red,
+    // beneath the dot it names — the way a peak is named on a walking map —
+    // and nothing else.  The small capitals with a red numeral before them
+    // are off the sheet: the numeral doubled the block's width for a token
+    // the details list still spells out, and the capitals made the one label
+    // on the sheet that IS a note's title the one label that did not look
+    // like one.  The numeral keeps its place in the details list only.
+    const text = String(sp.peak.name || "");
+    const mLab = measure(text, summitPt, true, summitTracking);
+    const height = mLab.asc - mLab.desc;
+    const desc = mLab.desc;
+    const block = mLab.w;
 
     if (compact && !tiers.placeName) {
-      // Below the name threshold a summit is its numeral alone — the mark the
-      // reader can still resolve, with the details list to spell it out.
-      numeralQueue.push({ sp: sp, why: "faded" });
+      // Below the name threshold a summit is its red dot alone, with the
+      // details list to spell it out.
+      unmarked++;
+      dropped.push({ note: sp.peak.anchor, peak: sp.index, deg: 0,
+        why: "summit name: below the name tier's threshold; the dot alone marks it" });
       continue;
     }
 
@@ -3034,30 +4134,58 @@ function placeLabels(model, measurer, opts) {
       // Compact: the name stays beside its hill or it is not a name.
       if (compact && summitRings[ri] > COMPACT_SUMMIT_RING_MAX_PT) break;
       const off = sp.baseOff + P(summitRings[ri]);
-      const cands = labelBoxes(sp.x, sp.y, off, block, height);
+      const cands = labelBoxes(sp.x, sp.y, off, block, height, SUMMIT_LABEL_ORDER);
       for (let di = 0; di < cands.length; di++) {
         const box = cands[di][1];
         if (!fitsPad(box, summitBoxes, summitClear)) continue;
+        // ...nor stand on a leader already drawn: with every compact name on
+        // one, an earlier summit's hairline is the likeliest thing in the way.
+        let onLeader = false;
+        for (let k = 0; k < placedLeaders.length; k++) {
+          if (segBoxHit(placedLeaders[k], growBox(box, halo))) { onLeader = true; break; }
+        }
+        if (onLeader) continue;
         const bu = buried(box, null);
         const amb = ambiguity(box, [sp.x, sp.y], rivals, SUMMIT_AMBIG_RATIO,
           SUMMIT_AMBIG_PENALTY, SUMMIT_TOWARD_PENALTY, false);
         // Compact: ambiguity is HARD once the name has left its dot.  A far
         // rung's penalty is a few hundred against a score the distance term
         // never catches up with, so the soft rule let a name walk to another
-        // summit's hill and sit there.  A name still TOUCHING its own dot is
-        // not ambiguous whatever the arithmetic says — it is attached, and on
-        // a crowded frame the neighbouring hill is always within a ratio of
-        // something — so the hard rule starts where the attachment ends, at
-        // the same fourteen points that call for a leader.
-        // Compact: a displaced name MUST carry a feasible leader.  A candidate
-        // whose leader would cross a label or a heavy dot is not a candidate
-        // that merely loses its leader — it is not a candidate.
-        let seg = null;
-        if (compact && summitRings[ri] >= COMPACT_SUMMIT_LEADER_PT) {
-          if (amb[2] < COMPACT_SUMMIT_AMBIG_HARD_RATIO * amb[1]) continue;
+        // summit's hill and sit there.  A name on a SHORT leader is not
+        // ambiguous whatever the arithmetic says — it hangs off its own dot,
+        // and on a crowded frame the neighbouring hill is always within a
+        // ratio of something — so the hard rule starts where the attachment
+        // ends, beyond COMPACT_SUMMIT_SHORT_LEADER_PT.
+        //
+        // Compact: every name carries a leader, and a candidate the geometry
+        // gives no leader is not a candidate.  A leader through another name
+        // is refused at any length.  A LONG leader must also clear the heavy
+        // dots; a short one may cross the hill's own, as the name beside its
+        // dot always could (see COMPACT_SUMMIT_SHORT_LEADER_PT).
+        //
+        // The must-name least-bad candidate may break the two long-leader
+        // refusals — the hard ratio and a heavy dot under the line — ranked
+        // after every candidate that keeps them.  Without that the biggest
+        // hubs, which stand closest to one another in the thickest of their
+        // own dots, fell through to the forced candidate, which is excused
+        // from the overlap rules as well and was printed across its hill.
+        let seg = null, ambFail = 0, leaderFail = 0;
+        if (compact) {
+          const short = summitRings[ri] <= COMPACT_SUMMIT_SHORT_LEADER_PT;
+          if (!short && amb[2] < COMPACT_SUMMIT_AMBIG_HARD_RATIO * amb[1]) ambFail = 1;
           seg = leaderSeg(sp.x, sp.y, sp.baseOff, box, cands[di][0], baselineOf(box, desc));
           if (seg === null) continue;
-          if (leaderCost(anchorIdx, seg, occupied) === null) continue;
+          // leaderCost refuses two things: a name's halo'd box, and a heavy
+          // dot.  The first is refused here for every leader; the second
+          // only for a long one.
+          if (leaderCost(anchorIdx, seg, occupied) === null) {
+            let crossesName = false;
+            for (let k = 0; k < occupied.length; k++) {
+              if (segBoxHit(seg, growBox(occupied[k], halo))) { crossesName = true; break; }
+            }
+            if (crossesName) continue;
+            if (!short) leaderFail = 1;       // ...so it crosses a heavy dot
+          }
         }
         const score = bu[1] + amb[0] + SUMMIT_DIST_PENALTY * summitRings[ri] +
           SUMMIT_DIR_PENALTY * di + (compact && !atSea(box) ? SUMMIT_LAND_PENALTY : 0);
@@ -3065,10 +4193,21 @@ function placeLabels(model, measurer, opts) {
         const rec = { key: [score, ri, di], box: box, direction: cands[di][0],
           ring: summitRings[ri], count: bu[0], ink: bu[1], covered: covered,
           leader: seg, dOwn: amb[1], dOther: amb[2] };
-        const badKey = [covered, score, ri, di];
+        // The least bad, on a compact sheet, is the NEAREST: rung first, then
+        // the fewest heavy dots hidden, then the refusals, then the score.
+        // Ranked by cover first, a must-name hub walked out to 60 or 70
+        // points to hide nothing — Visual Rhetoric on the reader's sidebar,
+        // Rhetoric on the 150 pt fixture sheet — onto paper the next summit
+        // needed, at the far end of a leader that by then was a line across
+        // the map, to save a few dots the fallback flag already owns up to.
+        // On the full sheet the rung is the old tie-breaker: the fewest dots
+        // hidden comes first.
+        const badKey = compact ? [ri, covered, ambFail, leaderFail, score, di]
+          : [covered, score, ri, di];
         if (leastBad === null || lexLess(badKey, leastBad.badKey)) {
           leastBad = Object.assign({ badKey: badKey }, rec);
         }
+        if (ambFail || leaderFail) continue;  // HARD, compact: see above
         if (covered > 0) continue;            // HARD: no meaningful dot is hidden
         if (best === null || lexLess(rec.key, best.key)) best = rec;
       }
@@ -3077,18 +4216,19 @@ function placeLabels(model, measurer, opts) {
     // above, so a name that reached the water reached it by leaving its hill.
     // Open water is now a tie-breaker inside the ladder instead — a candidate
     // over the sea covers nothing, and the score says so.)
-    const seaLeader = best === null ? null : best.leader;
 
     let summitFallback = false;
-    if (compact && best === null) {
+    if (compact && best === null && !sp.must) {
       // Nothing on the hill and nothing at sea.  A name that must cross its
-      // own dots says less than the numeral beside them does, so the compact
-      // sheet prints the numeral alone and the details list carries the name.
+      // own dots says less than the red dot alone does, so the compact sheet
+      // leaves the hill to its dot and the details list carries the name.
       // This is the one place the "a summit is never nameless" rule is
-      // traded, and it is traded for the rule it was protecting.
-      numeralQueue.push({ sp: sp, why: "no clean candidate" });
+      // traded, and it is traded for the rule it was protecting — except for
+      // the SUMMIT_MUST_NAME most important summits, which fall through to
+      // the least-bad candidate below exactly as the full sheet does.
+      unmarked++;
       dropped.push({ note: sp.peak.anchor, peak: sp.index, deg: 0,
-        why: "summit name: no candidate clears the dots; numeral only" });
+        why: "summit name: no candidate clears the dots; the dot alone marks it" });
       continue;
     }
     if (best === null && leastBad !== null) {
@@ -3100,28 +4240,36 @@ function placeLabels(model, measurer, opts) {
     }
     if (best === null) {
       // Nowhere inside the sheet clears the summits already placed.  A summit
-      // name is never dropped, so it takes its first candidate and the
-      // self-check is told to excuse it.
-      const first = labelBoxes(sp.x, sp.y, sp.baseOff, block, height)[0];
+      // name is never dropped, so it takes its first candidate — the first
+      // rung of its own ladder, which on a compact sheet is the short-leader rung —
+      // and the self-check is told to excuse it.  Its leader, where the
+      // geometry yields one, is drawn unchecked: the name already breaks the
+      // rules, and a name off its dot with no line to it would break one more.
+      const first = labelBoxes(sp.x, sp.y, sp.baseOff + P(summitRings[0]), block, height,
+        SUMMIT_LABEL_ORDER)[0];
       const bu = buried(first[1], null);
-      best = { key: null, box: first[1], direction: first[0], ring: 0, count: bu[0],
-        ink: bu[1], covered: heavyCovered(first[1]) };
+      best = { key: null, box: first[1], direction: first[0], ring: summitRings[0], count: bu[0],
+        ink: bu[1], covered: heavyCovered(first[1]),
+        leader: compact
+          ? leaderSeg(sp.x, sp.y, sp.baseOff, first[1], first[0], baselineOf(first[1], desc)) : null };
       summitFallback = true;
       forced.add(labels.length);
     }
     const rec = {
       tier: "summit",
       text: text,
-      numeral: compact ? null : num,
+      // No numeral is set inline any more, on any sheet; the fields stay so
+      // a consumer of an older layout finds them null rather than missing.
+      numeral: null,
       note: sp.peak.anchor,
       peak: sp.index,
       anchor: [sp.x, sp.y],
-      x: best.box[0] + nameOffset,
-      numeralX: compact ? null : best.box[0],
+      x: best.box[0],
+      numeralX: null,
       y: baselineOf(best.box, desc),
       sizePt: summitPt,
       trackingEm: summitTracking,
-      italic: false,
+      italic: true,
       bbox: best.box,
       direction: best.direction,
       ringPt: best.ring,
@@ -3129,122 +4277,24 @@ function placeLabels(model, measurer, opts) {
       dotAreaCovered: best.ink,
       heavyCovered: best.covered,
       forced: best.key === null,
-      fallback: summitFallback || undefined
+      fallback: summitFallback || undefined,
+      mustName: sp.must || undefined
     };
-    // A compact name that had to move off its dot carries the leader the
-    // search already proved feasible — the candidate would have been refused
-    // without it — and a numeral beside the dot, so the hill is never left
-    // saying nothing.  `seaLeader` is that proven segment.
-    if (compact && best.ring >= summitLeaderMin) {
-      if (seaLeader !== null) { rec.leader = seaLeader; placedLeaders.push(seaLeader); }
-      numeralQueue.push({ sp: sp, why: "displaced" });
+    // A compact name — every compact name, every rung of the compact ladder
+    // carrying one — carries its leader.  A clean candidate's was proven feasible by
+    // the search, which refused the candidate without one; the must-name
+    // least-bad candidate's passed the same test when it was scored; the
+    // forced one's is merely the geometry.  Only a name whose leaderSeg found
+    // no segment at all goes without.
+    if (compact && best.leader) {
+      rec.leader = best.leader;
+      placedLeaders.push(best.leader);
     }
     rec.dOwn = best.dOwn;
     rec.dOther = best.dOther;
     labels.push(rec);
     occupied.push(best.box);
     summitBoxes.push(best.box);
-  }
-
-  /* -- the compact sheet's tiny numerals ---------------------------------- *
-   * Lowest priority inside the summit tier and higher than every minor name:
-   * a numeral may never move a name, and a name may never be dropped for a
-   * numeral. */
-  const numeralPt = Math.max(summitPt * 0.8, COMPACT_TYPE_MIN_PT);
-  // The placer measures INK — canvas ascent and descent — but the browser
-  // reserves the font's em box, which for two roman capitals with no
-  // descender stands about a third of the body proud below the letters.  A
-  // numeral is short enough that the difference is most of it, and a speck
-  // sitting in that overhang reads as touching the mark.  So the dot test is
-  // run against the box the font will reserve, not the box we measured.
-  const numeralSlack = P(numeralPt * 0.3);
-  for (let q = 0; q < numeralQueue.length; q++) {
-    const sp = numeralQueue[q].sp;
-    const mN = measure(sp.peak.numeral, numeralPt, false, 0);
-    const h = mN.asc - mN.desc;
-    let put = null, putLeastBad = null;
-    const numAnchor = sp.peak.anchor === null ? -1 : sp.peak.anchor;
-    for (let ri = 0; ri < NUMERAL_RINGS_PT.length && put === null; ri++) {
-      const ringPt = NUMERAL_RINGS_PT[ri];
-      const off = sp.baseOff + P(ringPt);
-      const cands = labelBoxes(sp.x, sp.y, off, mN.w, h);
-      for (let di = 0; di < cands.length; di++) {
-        const box = cands[di][1];
-        if (!fits(box, occupied)) continue;
-        // A numeral sits where its own summit's leader leaves the dot, so the
-        // leaders are an obstacle to it exactly as the labels are — including
-        // the leader of the very name this numeral belongs to.  This is a HARD
-        // rule, so it is tested before the least-bad candidate is remembered:
-        // a mark with a hairline through it is worse than no mark.
-        let crossed = false;
-        for (let k = 0; k < placedLeaders.length; k++) {
-          if (segBoxHit(placedLeaders[k], growBox(box, halo))) { crossed = true; break; }
-        }
-        if (crossed) continue;
-        // Past a few points from the dot the numeral needs a hairline of its
-        // own, and a numeral whose hairline is infeasible is not a numeral
-        // that merely loses it.
-        let nSeg = null;
-        if (ringPt >= NUMERAL_LEADER_PT) {
-          nSeg = leaderSeg(sp.x, sp.y, sp.baseOff, box, cands[di][0], baselineOf(box, mN.desc));
-          if (nSeg === null) continue;
-          if (leaderCost(numAnchor, nSeg, occupied) === null) continue;
-        }
-        const over = touched(growBox(box, numeralSlack), sp.peak.anchor);
-        if (over.length) {
-          // Remember the least bad, in case nothing on any rung is clean: a
-          // numeral over one speck beats a numeral over five.
-          let ink = 0;
-          for (let t = 0; t < over.length; t++) ink += areas[over[t]];
-          const key = [over.length, ink, ri, di];
-          if (putLeastBad === null || lexLess(key, putLeastBad.key)) {
-            putLeastBad = { key: key, box: box, direction: cands[di][0],
-              ring: ringPt, leader: nSeg, forced: true };
-          }
-          continue;
-        }
-        put = { box: box, direction: cands[di][0], ring: ringPt, leader: nSeg };
-        break;
-      }
-    }
-    if (put === null) {
-      // On the narrowest sheets even a two-glyph mark has nowhere clean to
-      // stand.  A numeral is the LAST thing the map says about a hill — drop
-      // it and the summit is anonymous and the details list points at
-      // nothing — so it is set at the dot's edge and the self-check is told,
-      // exactly as a forced summit name is.
-      if (putLeastBad !== null) {
-        put = putLeastBad;
-      } else {
-        const first = labelBoxes(sp.x, sp.y, sp.baseOff, mN.w, h)[0];
-        put = { box: first[1], direction: first[0], ring: 0, forced: true };
-      }
-      forced.add(labels.length);
-    }
-    labels.push({
-      tier: "numeral",
-      text: sp.peak.numeral,
-      numeral: sp.peak.numeral,
-      note: sp.peak.anchor,
-      peak: sp.index,
-      anchor: [sp.x, sp.y],
-      x: put.box[0],
-      numeralX: put.box[0],
-      y: baselineOf(put.box, mN.desc),
-      sizePt: numeralPt,
-      trackingEm: 0,
-      italic: false,
-      bbox: put.box,
-      direction: put.direction,
-      ringPt: put.ring,
-      dotsCovered: 0,
-      dotAreaCovered: 0,
-      forced: !!put.forced,
-      leader: put.leader || undefined,
-      numeralOnly: numeralQueue[q].why !== "displaced"
-    });
-    if (put.leader) placedLeaders.push(put.leader);
-    occupied.push(put.box);
   }
 
   /* -- tier two: islets, then the most important notes -------------------- */
@@ -3408,7 +4458,9 @@ function placeLabels(model, measurer, opts) {
     summitPt: summitPt, minorPt: minorPt, summitClear: summitClear,
     compact: compact, tiers: tiers, dots: dots, zoom: zoom, designWidthPt: designWidthPt,
     names: labels.filter(function (l) { return l.tier === "summit"; }).length,
-    numeralsOnly: labels.filter(function (l) { return l.tier === "numeral" && l.numeralOnly; }).length };
+    // ...and the summits marked by their red dot alone, with no room for the
+    // name.  names + unmarked = the summits.
+    unmarked: unmarked };
 }
 
 function lexLess(a, b) {
@@ -3461,9 +4513,15 @@ function checkPlacement(labels, touched, halo, forced, deg, summitClear) {
   }
   for (let a = 0; a < labels.length; a++) {
     const seg = labels[a].leader;
-    if (!seg) continue;
+    // A forced name is an invariant already declared broken, and its breakage
+    // includes the hairlines: its own leader is drawn unchecked, and its box
+    // was never checked against the leaders placed before it, so a leader
+    // through it is the same breakage seen from the other side.  Both are
+    // excused.  This guard must not throw where the placer does not prevent
+    // the case — a sheet with no names is worse than a declared fallback.
+    if (!seg || forced.has(a)) continue;
     for (let b = 0; b < labels.length; b++) {
-      if (b === a) continue;
+      if (b === a || forced.has(b)) continue;
       if (segBoxHit(seg, growBox(labels[b].bbox, halo))) {
         throw new Error("tufte-map: leader of '" + labels[a].text + "' crosses '" + labels[b].text + "'");
       }
@@ -3805,18 +4863,31 @@ function rescoreModel(model, weights) {
   const nodes = model.nodes;
   const w = sanitiseImportance(weights);
   const imp = noteImportance(nodes, w);
+  const peaks = model.peaks || [];
+  // Put every note back where the layout put it, so the old anchors leave
+  // their peaks and anchorPeaks snaps the new ones.  A node without `x0` (a
+  // model from before the snap) keeps its x / y.
+  for (let i = 0; i < nodes.length; i++) {
+    if (Number.isFinite(nodes[i].x0) && Number.isFinite(nodes[i].y0)) {
+      nodes[i].x = nodes[i].x0;
+      nodes[i].y = nodes[i].y0;
+    }
+  }
   const coords = new Float64Array(nodes.length * 2);
   for (let i = 0; i < nodes.length; i++) {
     nodes[i].importance = imp[i];
     nodes[i].summit = null;
+    nodes[i].summitSize = null;
     coords[i * 2] = nodes[i].x;
     coords[i * 2 + 1] = nodes[i].y;
   }
-  const peaks = model.peaks || [];
-  anchorPeaks(peaks, coords, nodes);
-  for (let p = 0; p < peaks.length; p++) {
-    if (peaks[p].anchor !== null) nodes[peaks[p].anchor].summit = p;
-  }
+  // Anchored against the saved summits the layout itself used, so the same
+  // weights always give the same anchors: the default weights give back the
+  // layout's picture exactly, and a returning note keeps its summit through a
+  // re-weight unless a note on its hill now outranks it.
+  anchorPeaks(peaks, coords, nodes, model.returningSummits || null);
+  assignSummits(peaks, nodes);
+  model.summits = summitSpots(peaks, nodes);
   model.importance = w;
   return model;
 }
@@ -3951,6 +5022,7 @@ function modLabel(isMac) { return isMac ? "⌘" : "Ctrl"; }
 const TufteMapCore = {
   computeMap: computeMap,
   graphHash: graphHash,
+  layoutChecksum: layoutChecksum,
   placeLabels: placeLabels,
   approximateMeasurer: approximateMeasurer,
   fittedFrameArea: fittedFrameArea,
@@ -3974,15 +5046,17 @@ const TufteMapCore = {
   modLabel: modLabel,
   markerAreaPt2: markerAreaPt2,
   markerRadiusPt: markerRadiusPt,
+  drawnRadiusPt: drawnRadiusPt,
+  splitSatellites: splitSatellites,
+  reelSatellites: reelSatellites,
   designScale: designScale,
   presentationMode: presentationMode,
   labelTiers: labelTiers,
   tierThreshold: tierThreshold,
   tierOpacity: tierOpacity,
   topferBudget: topferBudget,
-  contourBands: contourBands,
-  reduceLevels: reduceLevels,
-  reduceContours: reduceContours,
+  contourLevels: contourLevels,
+  rebandModel: rebandModel,
   dotSizing: dotSizing,
   dotRadiusPt: dotRadiusPt,
   fitSheet: fitSheet,
@@ -3990,12 +5064,25 @@ const TufteMapCore = {
   rotatePoint: rotatePoint,
   unrotatePoint: unrotatePoint,
   terrainLevels: terrainLevels,
+  findPeaks: findPeaks,
+  peakCentres: peakCentres,
+  anchorPeaks: anchorPeaks,
   roman: roman,
   MapCancelled: MapCancelled,
   constants: {
     FRAME_H: FRAME_H,
+    FRAME_ASPECT_MIN: FRAME_ASPECT_MIN,
+    FRAME_ASPECT_MAX: FRAME_ASPECT_MAX,
+    FRAME_MARGIN: FRAME_MARGIN,
+    MARGIN_STEP: MARGIN_STEP,
     SEA_LEVEL: SEA_LEVEL,
-    TERRAIN_BANDS: TERRAIN_BANDS,
+    CONTOUR_LEVELS_DEFAULT: CONTOUR_LEVELS_DEFAULT,
+    CONTOUR_LEVELS_MIN: CONTOUR_LEVELS_MIN,
+    CONTOUR_LEVELS_MAX: CONTOUR_LEVELS_MAX,
+    TERRAIN_OPACITY_DEFAULT: TERRAIN_OPACITY_DEFAULT,
+    TERRAIN_OPACITY_MIN: TERRAIN_OPACITY_MIN,
+    TERRAIN_OPACITY_MAX: TERRAIN_OPACITY_MAX,
+    TENT_BANDS: TENT_BANDS,
     GRID_NY: GRID_NY,
     SUMMIT_PT: SUMMIT_PT,
     SUMMIT_TRACKING_EM: SUMMIT_TRACKING_EM,
@@ -4009,9 +5096,15 @@ const TufteMapCore = {
     LEADER_LW_PT: 0.35,
     HALO_LW_PT: HALO_LW_PT,
     DOT_RING_LW_PT: 0.4,
-    IMPORTANCE_RAMP_GAMMA: IMPORTANCE_RAMP_GAMMA,
     DOT_RADIUS_PT: DOT_RADIUS_PT,
     DOT_SPREAD: DOT_SPREAD,
+    SUMMIT_DOT_SCALE: SUMMIT_DOT_SCALE,
+    SUMMIT_DOT_SPREAD: SUMMIT_DOT_SPREAD,
+    SUMMIT_MUST_NAME: SUMMIT_MUST_NAME,
+    MAX_PEAKS: MAX_PEAKS,
+    PEAK_MERGE_DIST: PEAK_MERGE_DIST,
+    PEAK_STAY_BONUS: PEAK_STAY_BONUS,
+    SUMMIT_STAY_RADIUS_FRAC: SUMMIT_STAY_RADIUS_FRAC,
     PT_PER_CSS_PX: PT_PER_CSS_PX,
     REFERENCE_SHEET_PT: REFERENCE_SHEET_PT,
     DESIGN_SHEET_PT: DESIGN_SHEET_PT,
@@ -4023,6 +5116,10 @@ const TufteMapCore = {
     COMPACT_MAX_WIDTH_PX: COMPACT_MAX_WIDTH_PX,
     COMPACT_TYPE_MIN_PT: COMPACT_TYPE_MIN_PT,
     COMPACT_SUMMIT_RING_MAX_PT: COMPACT_SUMMIT_RING_MAX_PT,
+    COMPACT_SUMMIT_RINGS_PT: COMPACT_SUMMIT_RINGS_PT,
+    COMPACT_SUMMIT_LEADER_PT: COMPACT_SUMMIT_LEADER_PT,
+    COMPACT_SUMMIT_SHORT_LEADER_PT: COMPACT_SUMMIT_SHORT_LEADER_PT,
+    SUMMIT_DOT_PAD_PT: SUMMIT_DOT_PAD_PT,
     COMPACT_SUMMIT_AMBIG_HARD_RATIO: COMPACT_SUMMIT_AMBIG_HARD_RATIO,
     COMPACT_DOT_CAP_FRAC: COMPACT_DOT_CAP_FRAC,
     DOT_MIN_RADIUS_PX: DOT_MIN_RADIUS_PX,
@@ -4042,7 +5139,12 @@ const TufteMapCore = {
     ZOOM_STEP: ZOOM_STEP,
     HIT_RADIUS_PX: HIT_RADIUS_PX,
     FOLDER_MAX_ROWS: FOLDER_MAX_ROWS,
-    COMPONENT_CLEARANCE_MAP_FLOOR: COMPONENT_CLEARANCE_MAP
+    COMPONENT_CLEARANCE_MAP_FLOOR: COMPONENT_CLEARANCE_MAP,
+    COMPONENT_CLEARANCE_MAP_MIN: COMPONENT_CLEARANCE_MAP_MIN,
+    COMPONENT_CLEARANCE_SIGMAS: COMPONENT_CLEARANCE_SIGMAS,
+    SGD_HULL_RADIUS: SGD_HULL_RADIUS,
+    SGD_HULL_PULL: SGD_HULL_PULL,
+    LAYOUT_RECIPE: LAYOUT_RECIPE
   }
 };
 
@@ -4056,13 +5158,15 @@ const TufteMapCore = {
  *
  * Layers, bottom to top:
  *   terrain tint   an <image> holding a canvas raster, quantised into the
- *                  same 12 bands the contour lines mark, so a band edge and
- *                  its line coincide instead of shimmering against it
+ *                  same bands the contour lines mark — the reader's level
+ *                  count — so a band edge and its line coincide instead of
+ *                  shimmering against it
  *   contours       three weights, cut away under every label by an SVG mask
  *   leaders        above the tint so they are not lost in a contour, below
  *                  the dots and the type so they can never touch a letter
  *   dots           one size (a tenth apart), grey -> red by importance, paper ring
- *   labels         summit (red numeral + tracked capitals) and minor (italic)
+ *   labels         summit (the note's name, italic, in the red, beneath its
+ *                  dot) and minor (italic, in the faint grey)
  *
  * The viewBox is in POINTS, so every size in the model — line weights, type
  * sizes, marker radii — is written out as the number it already is.
@@ -4071,12 +5175,128 @@ const TufteMapCore = {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
-const TERRAIN_RAMP_LIGHT = ["#fffff8", "#f7f7ef", "#f5f5dc", "#e3dab0"];
-const TERRAIN_RAMP_DARK = ["#151515", "#1c1c1c", "#26251f", "#3f3c31"];
+// The terrain's climb, from the coast to the summit's ground: a hypsometric
+// tint graded between TWO colours — the lowland's and the summit's — for
+// each paper.  The lowland is a light sage (the reader asked that the palest
+// band, which read as a light grey beside the paper, lean green and sit
+// lighter than #b5caa0) and the summit a light ochre; the climb between them
+// is cut in OKLCH (terrainRamp), so the hue turns evenly through sage-yellow
+// and straw and the lightness falls evenly, which is what lets the eye tell
+// the third band from the ninth on a short climb.  Where the old cream-to-
+// ochre ramp was heavy, from the middle up, this one is lighter (OKLCH
+// lightness 0.88 / 0.85 / 0.81 at the top three stops against 0.875 / 0.81 /
+// 0.73); the lowland is darker than the near-paper cream it replaces,
+// necessarily — a sage is a colour and the paper was not — so the climb
+// spans 0.935 to 0.81 where it spanned 1.00 to 0.73.  No red: the dots and
+// the summit names keep the red to themselves.  The dark sheet climbs the
+// same way, from a sage-tinted near-black to a warm umber.  The reader may
+// pick both ends for either paper (the Colours settings); the ramp is
+// sampled at each band's midpoint (bandColours), so the band count decides
+// how finely the climb is cut, never where it goes.
+const TERRAIN_LOW_LIGHT = "#e2eed7";
+const TERRAIN_HIGH_LIGHT = "#e3ba6a";
+const TERRAIN_LOW_DARK = "#191c16";
+const TERRAIN_HIGH_DARK = "#635a41";
+const TERRAIN_RAMP_STOPS = 6;
+// The lightness falls on an eased curve, t^1.5, while hue and chroma turn
+// evenly: the low bands stay close in lightness and the summit bands pull
+// apart, which is how the designed six stops read before the climb was
+// graded from two ends, and what keeps the top three stops lighter than
+// the old ramp's.
+const TERRAIN_RAMP_EASE = 1.5;
+// The ordinary dots' strength band, as the stylesheet has it: the most
+// central note at the top number, the least at the bottom (the reader's
+// Note dot opacity moves the top and the bottom follows, in this ratio).
+const DOT_ALPHA_HI_DEFAULT = 0.28;
+const DOT_ALPHA_LO_FRAC = 0.16 / 0.28;
+const READER_ALPHA_MIN = 0.05;
+
+/** A reader's colour as the settings keep it: "#rrggbb" in lower case, or ""
+ *  for "the theme's own".  Anything else — a name, an rgb(), a short hex, a
+ *  number — is no colour at all and reads as the theme's. */
+function hexColour(v) {
+  const s = String(v == null ? "" : v).trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(s) ? s : "";
+}
+
+/* -- OKLCH, for grading the climb ---------------------------------------
+ * Björn Ottosson's OKLab (2020), the space CSS mixes in when asked for
+ * oklch: a straight line between two colours here keeps a steady lightness
+ * fall and a steady turn of hue, where sRGB sags through a grey. */
+function srgbToLinear(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function linearToSrgb(v) { v = clamp(v, 0, 1); return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055); }
+function rgbToOklch(rgb) {
+  const r = srgbToLinear(rgb[0]), g = srgbToLinear(rgb[1]), b = srgbToLinear(rgb[2]);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return [L, Math.hypot(a, bb), Math.atan2(bb, a) * 180 / Math.PI];
+}
+function oklchToRgb(L, C, h) {
+  const a = C * Math.cos(h * Math.PI / 180), b = C * Math.sin(h * Math.PI / 180);
+  const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return [
+    linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s), 1];
+}
+
+/** The climb from `lowHex` to `highHex` as `stops` colours, graded in OKLCH
+ *  along the shorter arc of hue, the lightness eased (TERRAIN_RAMP_EASE).
+ *  A near-grey end has no hue of its own and
+ *  takes the other end's (CSS's "powerless" rule), so a grey lowland climbs
+ *  straight into the summit's hue rather than through one nobody chose. */
+function terrainRamp(lowHex, highHex, stops) {
+  const n = Math.max(2, stops || TERRAIN_RAMP_STOPS);
+  const A = rgbToOklch(parseColour(lowHex)), B = rgbToOklch(parseColour(highHex));
+  let ha = A[2], hb = B[2];
+  if (A[1] < 0.005 && B[1] >= 0.005) ha = hb;
+  else if (B[1] < 0.005 && A[1] >= 0.005) hb = ha;
+  let dh = hb - ha;
+  if (dh > 180) dh -= 360; else if (dh < -180) dh += 360;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), tl = Math.pow(t, TERRAIN_RAMP_EASE);
+    const rgb = oklchToRgb(A[0] + (B[0] - A[0]) * tl, A[1] + (B[1] - A[1]) * t, ha + dh * t);
+    out.push([Math.round(rgb[0]), Math.round(rgb[1]), Math.round(rgb[2]), 1]);
+  }
+  return out;
+}
+
+function readerAlpha(v, dflt) {
+  return typeof v === "number" && Number.isFinite(v) ? clamp(v, READER_ALPHA_MIN, 1) : dflt;
+}
+
+/** The reader's colours for one paper, resolved from the settings: the
+ *  terrain's two ends (their picks for this paper, else the design's), the
+ *  ramp graded between them, and the dots' colours and strengths — null
+ *  where the theme's own colour stands. */
+function resolveColours(settings, dark) {
+  const s = settings || {};
+  const lowPick = hexColour(dark ? s.terrainLowDark : s.terrainLowLight);
+  const highPick = hexColour(dark ? s.terrainHighDark : s.terrainHighLight);
+  const low = lowPick || (dark ? TERRAIN_LOW_DARK : TERRAIN_LOW_LIGHT);
+  const high = highPick || (dark ? TERRAIN_HIGH_DARK : TERRAIN_HIGH_LIGHT);
+  const dotAlphaHi = readerAlpha(s.dotOpacity, DOT_ALPHA_HI_DEFAULT);
+  return {
+    low: low, high: high, terrainPicked: !!(lowPick || highPick),
+    ramp: terrainRamp(low, high),
+    dotColor: hexColour(s.dotColor) || null,
+    dotAlphaHi: dotAlphaHi,
+    dotAlphaLo: dotAlphaHi * DOT_ALPHA_LO_FRAC,
+    anchorColor: hexColour(s.summitDotColor) || null,
+    anchorAlpha: readerAlpha(s.summitDotOpacity, 1)
+  };
+}
 // Used only when the Tufte theme is not installed: the same climb, measured
 // as fractions of the way from the paper toward the ink, so any theme gets a
 // pale one-hue terrain instead of a colour we invented for it.
-const DERIVED_RAMP_STOPS = [0.0, 0.035, 0.09, 0.20];
+const DERIVED_RAMP_STOPS = [0.0, 0.04, 0.10, 0.18, 0.27, 0.37];
 const RASTER_MAX_PX = 2048;
 const DEVICE_PX_PER_CSS_PX = 2;
 
@@ -4128,7 +5348,7 @@ function sampleRamp(stops, t) {
  * whatever the user's theme actually computes to — including a Style
  * Settings override, which is why this probes rather than reads a table.
  */
-function readTheme(el) {
+function readTheme(el, settings) {
   const doc = el.ownerDocument;
   const probe = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
   probe.style.position = "absolute";
@@ -4158,11 +5378,20 @@ function readTheme(el) {
   const bg = parseColour(theme.bg), ink = parseColour(theme.ink);
   theme.dark = relativeLuminance(bg) < 0.5;
   theme.hasTufteTokens = hasTufte;
-  if (hasTufte) {
-    theme.ramp = (theme.dark ? TERRAIN_RAMP_DARK : TERRAIN_RAMP_LIGHT).map(parseColour);
+  // The reader's colours for this paper (the Colours settings).  A picked
+  // terrain end is honoured on any theme; without one, a theme of its own
+  // gets the derived climb below.
+  const prefs = resolveColours(settings, theme.dark);
+  if (hasTufte || prefs.terrainPicked) {
+    theme.ramp = prefs.ramp;
   } else {
     theme.ramp = DERIVED_RAMP_STOPS.map(function (f) { return mixColour(bg, ink, f); });
   }
+  theme.dotColor = prefs.dotColor;
+  theme.dotAlphaHi = prefs.dotAlphaHi;
+  theme.dotAlphaLo = prefs.dotAlphaLo;
+  theme.anchorColor = prefs.anchorColor;
+  theme.anchorAlpha = prefs.anchorAlpha;
   // Alphas are tuned per paper so the contour web reads the same on both: the
   // terrain is a FILL, not ink, and a dark sheet needs it lifted, not dimmed.
   theme.contourAlpha = theme.dark ? 0.20 : 0.16;
@@ -4172,7 +5401,7 @@ function readTheme(el) {
   return theme;
 }
 
-/** The 12 band colours: one per band, sampled at the band's midpoint on a
+/** The band colours: one per band, sampled at the band's midpoint on a
  *  0..1 ramp, which is what matplotlib's contourf did with vmin/vmax 0..1. */
 function bandColours(model, theme) {
   const out = [];
@@ -4184,7 +5413,7 @@ function bandColours(model, theme) {
 }
 
 /** The terrain tint as a canvas raster: bilinear-upsampled from the grid and
- *  then quantised, so every pixel lands exactly in one of the 12 bands. */
+ *  then quantised, so every pixel lands exactly in one of the model's bands. */
 function terrainRaster(doc, model, theme, opts) {
   const vp = opts.viewport;
   const aspect = vp.h / vp.w;
@@ -4299,6 +5528,16 @@ function draw(container, model, labelLayout, theme, opts) {
   // Hairlines scale too, but never below three quarters of their design
   // weight: a contour web thinned in proportion to a narrow sheet disappears.
   const hair = Math.max(scale, HAIRLINE_SCALE_MIN);
+  // The reader's contour lines (Contour line width / opacity, in the manner
+  // of topolines' lineWidth and opacity): multipliers on the design's
+  // weights and strengths, 1 being the Tufte hairline.  The three kinds keep
+  // their ratios, and a strength past opaque is opaque.
+  const lineW = opts.contourWidth > 0 ? +opts.contourWidth : 1;
+  const lineA = opts.contourOpacity > 0 ? +opts.contourOpacity : 1;
+  // ...and the terrain's own strength (Terrain opacity): the raster is laid
+  // over the paper at this opacity, so the blocks fade toward the paper
+  // together and the coast, the lines and the dots keep their own.
+  const fillA = opts.terrainOpacity > 0 ? Math.min(1, +opts.terrainOpacity) : TERRAIN_OPACITY_DEFAULT;
   // Flannery's floor and ceiling, taken from the LAYOUT whenever there is one:
   // the disc the placer kept clear of and the disc the reader sees must be the
   // same disc.
@@ -4319,7 +5558,8 @@ function draw(container, model, labelLayout, theme, opts) {
     viewBox: "0 0 " + sheetWidthPt.toFixed(3) + " " + sheetHeightPt.toFixed(3),
     preserveAspectRatio: "xMidYMid meet",
     role: "img",
-    "data-scale": scale.toFixed(4)
+    "data-scale": scale.toFixed(4),
+    "data-levels": String(Math.max(0, (model.levels || []).length - 1))
   });
   svg.style.setProperty("--tufte-map-ink", theme.ink);
   svg.style.setProperty("--tufte-map-muted", theme.muted);
@@ -4327,6 +5567,18 @@ function draw(container, model, labelLayout, theme, opts) {
   svg.style.setProperty("--tufte-map-accent", theme.accent);
   svg.style.setProperty("--tufte-map-bg", theme.bg);
   svg.style.setProperty("background-color", theme.bg);
+  // The reader's colours, where they differ from the theme's, set on the
+  // sheet itself so the stylesheet's rules read them through inheritance:
+  // the note dots' tint and band, the summit dots' colour and strength.
+  if (theme.dotColor) svg.style.setProperty("--tufte-map-dot", theme.dotColor);
+  if (theme.anchorColor) svg.style.setProperty("--tufte-map-anchor", theme.anchorColor);
+  if (Number.isFinite(theme.dotAlphaHi) && Math.abs(theme.dotAlphaHi - DOT_ALPHA_HI_DEFAULT) > 1e-9) {
+    svg.style.setProperty("--tufte-map-dot-alpha-hi", theme.dotAlphaHi.toFixed(3));
+    svg.style.setProperty("--tufte-map-dot-alpha-lo", (theme.dotAlphaHi * DOT_ALPHA_LO_FRAC).toFixed(3));
+  }
+  if (Number.isFinite(theme.anchorAlpha) && theme.anchorAlpha < 1) {
+    svg.style.setProperty("--tufte-map-anchor-alpha", theme.anchorAlpha.toFixed(3));
+  }
   // The sheet INHERITS its face from the root rather than carrying a copy:
   // a copy taken before the stylesheet has landed (a view restored on a
   // plugin reload sees exactly that) would pin the leaf's interface sans
@@ -4340,7 +5592,8 @@ function draw(container, model, labelLayout, theme, opts) {
     const href = terrainRaster(doc, model, theme, { viewport: vp, sheetWidthPt: sheetWidthPt });
     const image = svgEl(doc, "image", {
       x: 0, y: 0, width: sheetWidthPt, height: sheetHeightPt,
-      preserveAspectRatio: "none", "class": "tufte-map-terrain"
+      preserveAspectRatio: "none", "class": "tufte-map-terrain",
+      opacity: +fillA.toFixed(3)
     });
     image.setAttribute("href", href);
     image.setAttributeNS(XLINK_NS, "xlink:href", href);   // older renderers
@@ -4366,16 +5619,16 @@ function draw(container, model, labelLayout, theme, opts) {
   const contourGroup = svgEl(doc, "g", { "class": "tufte-map-contours" });
   if (maskId) contourGroup.setAttribute("mask", "url(#" + maskId + ")");
   const weights = {
-    coast: [C.COAST_LW_PT * hair, theme.coastAlpha],
-    line: [C.CONTOUR_LW_PT * hair, theme.contourAlpha],
-    index: [C.INDEX_CONTOUR_LW_PT * hair, theme.indexContourAlpha]
+    coast: [C.COAST_LW_PT * hair * lineW, Math.min(1, theme.coastAlpha * lineA)],
+    line: [C.CONTOUR_LW_PT * hair * lineW, Math.min(1, theme.contourAlpha * lineA)],
+    index: [C.INDEX_CONTOUR_LW_PT * hair * lineW, Math.min(1, theme.indexContourAlpha * lineA)]
   };
   for (let ci = 0; ci < model.contours.length; ci++) {
     const set = model.contours[ci];
     const w = weights[set.kind];
     const g = svgEl(doc, "g", {
       "class": "tufte-map-contour tufte-map-contour-" + set.kind,
-      stroke: theme.ink, "stroke-width": px(w[0]).toFixed(3), "stroke-opacity": w[1], fill: "none"
+      stroke: theme.ink, "stroke-width": px(w[0]).toFixed(3), "stroke-opacity": +w[1].toFixed(4), fill: "none"
     });
     for (let r = 0; r < set.rings.length; r++) {
       const pts = set.rings[r];
@@ -4411,12 +5664,14 @@ function draw(container, model, labelLayout, theme, opts) {
   }
 
   /* -- dots ------------------------------------------------------------- */
-  // Every dot is drawn at nearly one size; importance is carried by colour,
-  // from the warm-grey ground to the accent red.  The least important dots
-  // are drawn first and the most important last, so a red dot's paper ring
-  // separates it from the grey ones crowding it rather than the other way
-  // round.  A hand-built model without `importance` is scored with the
-  // default weights, so the renderer never has to guess.
+  // Every ordinary dot is drawn at nearly one size and in one faint tint of
+  // the red; what varies is its strength, by centrality, and the summit
+  // anchors alone are the full red, at a size ranked by importance.
+  // The least important dots are drawn first and the most important last,
+  // so a stronger dot's paper ring separates it from the fainter ones
+  // crowding it rather than the other way round.  A hand-built model without
+  // `importance` is scored with the default weights, so the renderer never
+  // has to guess.
   const nodes = model.nodes;
   let unscored = false;
   for (let i = 0; i < nodes.length; i++) if (typeof nodes[i].importance !== "number") unscored = true;
@@ -4442,16 +5697,14 @@ function draw(container, model, labelLayout, theme, opts) {
       "class": "tufte-map-dot" + (isAnchor ? " tufte-map-dot-anchor" : ""),
       "data-i": i,
       cx: X(nodes[i].x).toFixed(2), cy: Y(nodes[i].y).toFixed(2),
-      r: dotRadiusPt(importance[i], scale, sizing).toFixed(3)
+      r: drawnRadiusPt(nodes[i], scale, sizing).toFixed(3)
     });
-    // --k is the dot's place on the grey -> red ramp: importance, bent by the
-    // gamma that keeps the ground grey.
-    circle.style.setProperty("--k", Math.pow(importance[i], C.IMPORTANCE_RAMP_GAMMA).toFixed(4));
-    // ...and --c, the same importance, which the stylesheet maps onto the
-    // dot's opacity: one number drives both.  Set as a custom property for
-    // the same reason as --k: the numbers live in the stylesheet's tokens,
-    // and var() is not allowed in a presentation attribute.  Anchors get none
-    // — they are drawn at full strength.
+    // --c is the dot's centrality, which the stylesheet maps onto the dot's
+    // opacity.  Set as a custom property because the numbers live in the
+    // stylesheet's tokens, and var() is not allowed in a presentation
+    // attribute.  Anchors get none — they are drawn at full strength.  (The
+    // --k that once put a dot on a grey-to-red ramp is gone: the red belongs
+    // to the anchors alone now.)
     if (!isAnchor) circle.style.setProperty("--c", centrality[i].toFixed(4));
     (isAnchor ? anchorGroup : dotGroup).appendChild(circle);
   }
@@ -4472,31 +5725,14 @@ function draw(container, model, labelLayout, theme, opts) {
   for (let i = 0; i < labels.length; i++) {
     const lb = labels[i];
     const own = lb.note === null || lb.note === undefined ? "" : String(lb.note);
-    if (lb.tier === "numeral") {
-      const num = svgEl(doc, "text", {
-        "class": "tufte-map-label tufte-map-label-numeral tufte-map-label-numeral-loose" +
-          (lb.forced ? " tufte-map-label-forced" : ""),
-        "data-i": own,
-        x: X(lb.x).toFixed(2), y: Y(lb.y).toFixed(2),
-        "font-size": lb.sizePt,
-        "stroke-width": (C.HALO_LW_PT * scale).toFixed(3)
-      });
-      num.textContent = lb.numeral;
-      labelGroup.appendChild(num);
-    } else if (lb.tier === "summit") {
-      if (lb.numeral !== null && lb.numeralX !== null) {
-        const num = svgEl(doc, "text", {
-          "class": "tufte-map-label tufte-map-label-numeral",
-          "data-i": own,
-          x: X(lb.numeralX).toFixed(2), y: Y(lb.y).toFixed(2),
-          "font-size": lb.sizePt, "letter-spacing": (lb.trackingEm * lb.sizePt).toFixed(3),
-          "stroke-width": (C.HALO_LW_PT * scale).toFixed(3)
-        });
-        num.textContent = lb.numeral;
-        labelGroup.appendChild(num);
-      }
+    if (lb.tier === "summit") {
+      // The name alone: italic and red by the stylesheet, beneath its dot by
+      // the placer.  A name the placer had to force, or fell back to across
+      // its own dots for one of the most important summits, says so with a
+      // class, so an audit can excuse what the placer already declared.
       const name = svgEl(doc, "text", {
-        "class": "tufte-map-label tufte-map-label-summit",
+        "class": "tufte-map-label tufte-map-label-summit" +
+          (lb.forced || lb.fallback ? " tufte-map-label-forced" : ""),
         "data-i": own,
         x: X(lb.x).toFixed(2), y: Y(lb.y).toFixed(2),
         "font-size": lb.sizePt, "letter-spacing": (lb.trackingEm * lb.sizePt).toFixed(3),
@@ -4568,6 +5804,14 @@ function makeMeasurer(el) {
 const TufteMapRender = {
   draw: draw,
   readTheme: readTheme,
+  resolveColours: resolveColours,
+  terrainRamp: terrainRamp,
+  hexColour: hexColour,
+  TERRAIN_DEFAULTS: {
+    lowLight: TERRAIN_LOW_LIGHT, highLight: TERRAIN_HIGH_LIGHT,
+    lowDark: TERRAIN_LOW_DARK, highDark: TERRAIN_HIGH_DARK,
+    dotAlphaHi: DOT_ALPHA_HI_DEFAULT, dotAlphaLoFrac: DOT_ALPHA_LO_FRAC, alphaMin: READER_ALPHA_MIN
+  },
   makeMeasurer: makeMeasurer
 };
 
@@ -4657,6 +5901,25 @@ const DEFAULT_SETTINGS = {
   // A multiplier on every dot's radius.  Size carries no meaning any more —
   // importance is colour — so the reader may choose it for their eyes.
   dotSize: 1,
+  // The contour lines, in the manner of topolines: how many bands the land
+  // climbs through (levels), and the lines' weight and strength as multiples
+  // of the design's hairline.  One set for every sheet, the sidebar included.
+  contourLevels: CONTOUR_LEVELS_DEFAULT,
+  contourWidth: 1,
+  contourOpacity: 1,
+  // ...and how strongly the colour blocks are laid over the paper.
+  terrainOpacity: TERRAIN_OPACITY_DEFAULT,
+  // The reader's colours: "" is the theme's own (readTheme / resolveColours).
+  // The terrain's two ends, per paper; the summit dots' colour and strength;
+  // the note dots' colour and the top of their strength band.
+  terrainLowLight: "",
+  terrainHighLight: "",
+  terrainLowDark: "",
+  terrainHighDark: "",
+  summitDotColor: "",
+  summitDotOpacity: 1,
+  dotColor: "",
+  dotOpacity: DOT_ALPHA_HI_DEFAULT,
   // What "important" means, as four weights from 0 to 10 (noteImportance).
   // Links in and out, counted alike, reproduce the degree ranking the map
   // used before the weights existed; length and recency are off by default.
@@ -4671,6 +5934,9 @@ const DEFAULT_SETTINGS = {
 };
 
 const RESOLVED_DEBOUNCE_MS = 1500;   // the house trailing debounce
+// The settings kinds that do not recompute the map, and so may be composed
+// when several arrive inside one debounce (debounceViews).
+const WEAK_VIEW_KINDS = new Set(["links", "names", "importance", "levels", "contours", "colours"]);
 const RESIZE_DEBOUNCE_MS = 150;
 const GESTURE_SETTLE_MS = 180;
 const SAVE_DEBOUNCE_MS = 800;
@@ -4695,6 +5961,12 @@ const HERE_RING_PAD_PT = 2.6;
 const NAMED_ZOOM_CAP = 300;        // the may-name budget, however far one zooms
 // Below this the band has no room to be scrolled in and the whole view scrolls.
 const BAND_MIN_PX = 80;
+// Reserving the scrollbar's gutter (see reserveGutter) narrows the sheet,
+// which shortens it, which gives the band more room — enough, on the very
+// pane that asked for the gutter, to say the gutter is not needed after all.
+// So a gutter once reserved is kept until the band's share is this much
+// more than the minimum.
+const BAND_GUTTER_HYSTERESIS_PX = 24;
 
 const PROGRESS_STAGE = {
   graph: "reading the links",
@@ -4730,6 +6002,25 @@ function isMacPlatform() {
 function round4(v) {
   const p = Math.pow(10, CACHE_DECIMALS);
   return Math.round(v * p) / p;
+}
+
+/** The cache's saved summit tops, as `loadState` reads them from a file that
+ *  syncs and can be edited by hand: a plain object whose every value is a
+ *  pair of finite numbers, copied key by key (never through `__proto__`), or
+ *  `{}` — a malformed record is no record, and the next warm run chooses its
+ *  summits afresh. */
+function readSummits(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out = {};
+  for (const k in v) {
+    if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+    const s = v[k];
+    if (k === "__proto__" || !Array.isArray(s) || s.length !== 2 ||
+      typeof s[0] !== "number" || typeof s[1] !== "number" ||
+      !Number.isFinite(s[0]) || !Number.isFinite(s[1])) return {};
+    out[k] = [s[0], s[1]];
+  }
+  return out;
 }
 
 /* ----------------------------------------------------------------------
@@ -4818,7 +6109,7 @@ class TufteMapView extends ItemView {
       }
     } catch (e) { /* an action that will not register is not worth a dead view */ }
     this.applyPresentation();
-    this.theme = TufteMapRender.readTheme(this.rootEl);
+    this.theme = TufteMapRender.readTheme(this.rootEl, this.plugin.settings);
     this.measure = TufteMapRender.makeMeasurer(this.rootEl);
     await this.recompute({ reason: "open" });
   }
@@ -5125,9 +6416,16 @@ class TufteMapView extends ItemView {
 
   onThemeChange() {
     if (this.closed || !this.rootEl) return;
-    this.theme = TufteMapRender.readTheme(this.rootEl);
-    this.measure = TufteMapRender.makeMeasurer(this.rootEl);
+    this.rereadTheme();
     if (this.model) this.renderSheet();
+  }
+
+  /** The theme's tokens and the reader's colours, read again — after a theme
+   *  switch or a Colours setting — without drawing. */
+  rereadTheme() {
+    if (this.closed || !this.rootEl) return;
+    this.theme = TufteMapRender.readTheme(this.rootEl, this.plugin.settings);
+    this.measure = TufteMapRender.makeMeasurer(this.rootEl);
   }
 
   /* -- computing -------------------------------------------------------- */
@@ -5173,6 +6471,16 @@ class TufteMapView extends ItemView {
     this.renderAll();
   }
 
+  /** Re-cut the terrain into the reader's contour levels: the band edges and
+   *  the lines only — the grid, the layout and the summits stay.  The rotated
+   *  copy carries the old contours and is dropped with them. */
+  reband() {
+    if (!this.model) return;
+    TufteMapCore.rebandModel(this.model, this.plugin.settings.contourLevels);
+    this.rotModel = null;
+    this.drawModel = null;
+  }
+
   async recompute(opts) {
     opts = opts || {};
     const token = ++this.computeToken;
@@ -5198,7 +6506,10 @@ class TufteMapView extends ItemView {
     }
 
     const cache = this.plugin.cache;
-    const warm = !opts.cold && cache && cache.positions && Object.keys(cache.positions).length > 0;
+    // A cache drawn by another recipe is not warmed from: the map the reader
+    // would get is the old recipe's shape held still by the new one.
+    const warm = !opts.cold && cache && cache.recipe === LAYOUT_RECIPE &&
+      cache.positions && Object.keys(cache.positions).length > 0;
     this.setStatus(fmt(tt("Laying out {n} notes…"), { n: input.files.length }));
 
     const cancelled = () => this.closed || this.computeToken !== token;
@@ -5220,7 +6531,11 @@ class TufteMapView extends ItemView {
       model = await TufteMapCore.computeMap(input, {
         exclude: exclude,
         prevFrameW: warm ? (cache.frameW || 0) : 0,
-        importance: this.plugin.importanceWeights()
+        prevSummits: warm ? cache.summits : null,
+        prevHash: warm ? cache.hash : "",
+        prevCheck: warm ? cache.check : "",
+        importance: this.plugin.importanceWeights(),
+        levels: this.plugin.settings.contourLevels
       }, this.measure || TufteMapCore.approximateMeasurer,
         warm ? cache.positions : null, hooks);
     } catch (e) {
@@ -5242,6 +6557,11 @@ class TufteMapView extends ItemView {
     if (["inbound", "outbound", "length", "recency"].some((k) => +used[k] !== +wanted[k])) {
       TufteMapCore.rescoreModel(model, wanted);
     }
+    // The level count, likewise: a slider moved while the layout was
+    // computing re-cut the OLD model (reband), and the new one arrives cut
+    // to the count it started with; re-cut it before it is shown.
+    const wantLevels = contourLevels(this.plugin.settings.contourLevels);
+    if (!model.params || model.params.bands !== wantLevels) TufteMapCore.rebandModel(model, wantLevels);
 
     this.model = model;
     this.graphHash = model.hash;
@@ -5319,7 +6639,7 @@ class TufteMapView extends ItemView {
   }
 
   /** The model the SHEET is drawn from: the vault's model, possibly turned on
-   *  its side and possibly with its contour bands thinned.  Every coordinate
+   *  its side (rotateModel).  Every coordinate
    *  the interactions use — the hit index, the viewport, the leaders the view
    *  draws itself — is in this model's space. */
   geo() { return this.drawModel || this.model; }
@@ -5371,6 +6691,7 @@ class TufteMapView extends ItemView {
     const compact = mode === "compact";
 
     /* -- the sheet's box and its orientation ----------------------------- */
+    if (compact) this.reserveGutter();
     const box = this.sheetBox();
     const fit = TufteMapCore.fitSheet(m.frameW, m.frameH, box.w, box.h);
     // Only the compact sheet is allowed to turn: a wide pane has the width the
@@ -5412,20 +6733,13 @@ class TufteMapView extends ItemView {
     const effPt = designPt * zoom;
     const tiers = TufteMapCore.labelTiers(effPt, this.plugin.settings.textFadeThreshold || 0);
 
-    // Thin the contour web with the same square root.  The bands are a SUBSET
-    // of the model's own twelve, so the quantised terrain raster and the lines
-    // agree on where a band edge is.
-    let drawModel = oriented;
-    const bands = compact ? TufteMapCore.contourBands(designPt) : C.TERRAIN_BANDS;
-    if (bands < C.TERRAIN_BANDS) {
-      const levels = TufteMapCore.reduceLevels(oriented.levels, bands);
-      drawModel = Object.assign({}, oriented, {
-        levels: levels,
-        contours: TufteMapCore.reduceContours(oriented.contours, levels)
-      });
-    }
+    // The contour web is NOT thinned with the sheet: the level count is the
+    // reader's (Contour levels), and a sidebar draws the same bands as a tab.
+    // The quantised terrain raster and the lines are cut from the one list
+    // of edges, so they agree on where a band edge is at any count.
+    const drawModel = oriented;
     this.drawModel = drawModel;
-    this.bands = bands;
+    this.bands = drawModel.levels.length - 1;
 
     // The scale follows the pane, not the zoom: zooming magnifies the map and
     // leaves the marks the size they were designed to be at this pane width.
@@ -5470,7 +6784,10 @@ class TufteMapView extends ItemView {
     const holder = doc.createElement("div");
     TufteMapRender.draw(holder, drawModel, layout, this.theme, {
       sheetWidthPt: widthPt, viewport: { x: vp.x, y: vp.y, w: vp.w, h: vp.h }, scale: scale,
-      compact: compact, tiers: tiers, dots: dots
+      compact: compact, tiers: tiers, dots: dots,
+      contourWidth: this.plugin.settings.contourWidth,
+      contourOpacity: this.plugin.settings.contourOpacity,
+      terrainOpacity: this.plugin.settings.terrainOpacity
     });
     const svg = holder.firstElementChild;
     this.clearSheet();
@@ -5489,11 +6806,44 @@ class TufteMapView extends ItemView {
     this.setStatus("");
   }
 
+  /** Would the band, if it were open, be too short to scroll inside itself —
+   *  so that the VIEW would scroll (see fitBand) and its scrollbar take
+   *  fifteen pixels off the sheet's width the moment the details opened?
+   *  Then the gutter is reserved NOW, with the band shut, so the sheet is the
+   *  same width either way and opening the details moves no label.  This
+   *  Electron's scrollbars are classic, not overlay; on an overlay platform
+   *  the gutter is nothing and the rule costs nothing.  Judged before the
+   *  sheet's box is measured, and with hysteresis, because the reserved
+   *  gutter itself changes the answer (BAND_GUTTER_HYSTERESIS_PX).  A round
+   *  cloud draws a taller sheet than the old landscape frames did, which is
+   *  why a pane can be too short for the band more often than it used to. */
+  reserveGutter() {
+    const m = this.model;
+    const el = this.contentEl;
+    const on = el.classList.contains("tufte-map-view-short");
+    let short = false;
+    try {
+      if (m && el.clientHeight > 0) {
+        const box = this.sheetBox();
+        const fit = TufteMapCore.fitSheet(m.frameW, m.frameH, box.w, box.h);
+        const widthPx = Math.max(120, Math.min(box.w, Math.round(fit.widthPx)));
+        const heightPx = widthPx * fit.heightPx / Math.max(fit.widthPx, 1);
+        const cs = el.ownerDocument.defaultView.getComputedStyle(this.rootEl);
+        const gap = parseFloat(cs.rowGap || cs.gap) || 0;
+        const share = box.h - heightPx - gap;
+        short = share < BAND_MIN_PX + (on ? BAND_GUTTER_HYSTERESIS_PX : 0);
+      }
+    } catch (e) { short = false; }
+    el.classList.toggle("tufte-map-view-short", short);
+  }
+
   /** How the band is read.  Ordinarily it takes the height the sheet left and
    *  scrolls inside itself, so opening it moves neither the strip nor the
    *  sheet.  When what is left is too short to scroll — a pane barely taller
    *  than its map — the column grows and the VIEW scrolls instead, which is
-   *  the one case where a scrollbar may touch the sheet's width. */
+   *  the one case where a scrollbar may touch the sheet's width — unless the
+   *  gutter was reserved beforehand (reserveGutter), which is the ordinary
+   *  case now. */
   fitBand(sheetHeightPx) {
     let left = 0;
     try {
@@ -5865,7 +7215,7 @@ class TufteMapView extends ItemView {
       // The ring hugs the DRAWN disc, floor and ceiling included.
       const dots = (this.layout && this.layout.dots) || null;
       c.setAttribute("r",
-        (TufteMapCore.dotRadiusPt(nd.importance || 0, scale, dots) + pad * scale).toFixed(2));
+        (TufteMapCore.drawnRadiusPt(nd, scale, dots) + pad * scale).toFixed(2));
       c.setAttribute("fill", "none");
       g.appendChild(c);
     };
@@ -5890,7 +7240,7 @@ class TufteMapView extends ItemView {
    * centred on it; to the left when it would run off the sheet.  A note whose
    * own name is already showing (a summit name, or a minor label at least
    * half faded in) gets none: its label is lit already, and a second copy
-   * beside it is a stutter.  A summit shown only as its numeral is named.
+   * beside it is a stutter.  A summit shown by its dot alone is named.
    */
   drawHoverName(i, g, scale, geo) {
     const L = this.layout;
@@ -5910,7 +7260,7 @@ class TufteMapView extends ItemView {
     try { m = measure(title, { sizePt: sizePt, italic: true, trackingEm: 0 }); } catch (e) { m = null; }
     if (!m) m = TufteMapCore.approximateMeasurer(title, { sizePt: sizePt, italic: true, trackingEm: 0 });
     const p = this.toSheet(nd.x, nd.y);
-    const off = TufteMapCore.dotRadiusPt(nd.importance || 0, scale, L.dots || null) + HOVER_NAME_GAP_PT * scale;
+    const off = TufteMapCore.drawnRadiusPt(nd, scale, L.dots || null) + HOVER_NAME_GAP_PT * scale;
     let x = p[0] + off, anchor = "start";
     if (x + m.width > L.sheetWidthPt) { x = p[0] - off; anchor = "end"; }
     // A long title on a narrow sheet can overrun both edges; then it starts
@@ -6294,7 +7644,9 @@ class TufteMapView extends ItemView {
   refreshFromSettings(what) {
     if (this.closed) return;
     if (what === "links") { this.drawAllLinks(); this.applyClasses(); return; }
-    if (what === "names") { if (this.model) this.renderSheet(); return; }
+    if (what === "names" || what === "contours") { if (this.model) this.renderSheet(); return; }
+    if (what === "levels") { this.reband(); if (this.model) this.renderSheet(); return; }
+    if (what === "colours") { this.rereadTheme(); if (this.model) this.renderSheet(); return; }
     if (what === "importance") { this.rescore(); return; }
     this.recompute({ reason: "settings" }).catch((e) => console.error("tufte-map:", e));
   }
@@ -6397,6 +7749,151 @@ class TufteMapSettingTab extends PluginSettingTab {
             this.plugin.debounceViews("names");
           })
       );
+
+    // The contour lines, in the manner of topolines' levels, lineWidth and
+    // opacity: three numbers under one heading that explains them once.
+    new Setting(containerEl)
+      .setName(tt("Contour lines"))
+      .setHeading()
+      .setDesc(tt("The terrain's contour lines: how many bands the land climbs through from the coast to the summits, how heavy and how strong the lines are drawn, and how strongly the land is coloured. Every sheet, the sidebar included, draws the count you choose."));
+
+    new Setting(containerEl)
+      .setName(tt("Contour levels"))
+      .setDesc(tt("How many filled bands lie between the coast and the highest summit. More levels make a finer, smoother climb; fewer make bolder steps. 16 by default."))
+      .addSlider((s) =>
+        s
+          .setLimits(CONTOUR_LEVELS_MIN, CONTOUR_LEVELS_MAX, 1)
+          .setValue(this.plugin.settings.contourLevels)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.contourLevels = contourLevels(v);
+            await this.plugin.saveState();
+            this.plugin.debounceViews("levels");
+          })
+      );
+
+    new Setting(containerEl)
+      .setName(tt("Contour line width"))
+      .setDesc(tt("The weight of every contour line, as a multiple of the design's hairline. 1 is the Tufte weight."))
+      .addSlider((s) =>
+        s
+          .setLimits(0.5, 3, 0.1)
+          .setValue(this.plugin.settings.contourWidth)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.contourWidth = +v;
+            await this.plugin.saveState();
+            this.plugin.debounceViews("contours");
+          })
+      );
+
+    new Setting(containerEl)
+      .setName(tt("Contour line opacity"))
+      .setDesc(tt("How strongly the contour lines are drawn, as a multiple of the design's strength. 1 is the Tufte strength; the coast and the index lines keep their weight over the rest."))
+      .addSlider((s) =>
+        s
+          .setLimits(0.2, 3, 0.1)
+          .setValue(this.plugin.settings.contourOpacity)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.contourOpacity = +v;
+            await this.plugin.saveState();
+            this.plugin.debounceViews("contours");
+          })
+      );
+
+    new Setting(containerEl)
+      .setName(tt("Terrain opacity"))
+      .setDesc(tt("How strongly the terrain's colour blocks are laid over the paper. Low values keep the land close to the background; 1 is the full colour."))
+      .addSlider((s) =>
+        s
+          .setLimits(TERRAIN_OPACITY_MIN, TERRAIN_OPACITY_MAX, 0.05)
+          .setValue(this.plugin.settings.terrainOpacity)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.terrainOpacity = +v;
+            await this.plugin.saveState();
+            this.plugin.debounceViews("contours");
+          })
+      );
+
+    // The reader's colours.  Each picker opens on the colour the sheet is
+    // drawing with — the theme's own until the reader chooses — and the arrow
+    // beside it hands the choice back to the theme.  The terrain's two ends
+    // are picked per paper, because a lowland that reads on white paper is
+    // lost on black: two swatches on the row, the light paper's then the
+    // dark's.
+    // Probed on the document's body rather than the tab's own container: the
+    // theme's tokens are inherited from there wherever the tab is mounted,
+    // and a container not yet attached computes no colour at all.
+    const themeNow = TufteMapRender.readTheme(containerEl.ownerDocument.body, this.plugin.settings);
+    const accentHex = toHex(parseColour(themeNow.accent));
+    const tintHex = toHex(mixColour(parseColour(themeNow.accent), [255, 255, 255, 1], 0.45));
+    const TD = TufteMapRender.TERRAIN_DEFAULTS;
+    const colourRow = (name, desc, keys, defaults) => {
+      const row = new Setting(containerEl).setName(name).setDesc(desc);
+      keys.forEach((key, i) => {
+        row.addColorPicker((c) =>
+          c
+            .setValue(hexColour(this.plugin.settings[key]) || defaults[i])
+            .onChange(async (v) => {
+              this.plugin.settings[key] = hexColour(v);
+              await this.plugin.saveState();
+              this.plugin.debounceViews("colours");
+            })
+        );
+      });
+      row.addExtraButton((b) =>
+        b
+          .setIcon("rotate-ccw")
+          .setTooltip(tt("Reset to the theme's colour"))
+          .onClick(async () => {
+            keys.forEach((key) => { this.plugin.settings[key] = ""; });
+            await this.plugin.saveState();
+            this.plugin.debounceViews("colours");
+            this.display();
+          })
+      );
+      return row;
+    };
+    const alphaRow = (name, desc, key) =>
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addSlider((s) =>
+          s
+            // Hundredths, so the note dots' default of 0.28 is a stop the
+            // slider can return to.
+            .setLimits(TD.alphaMin, 1, 0.01)
+            .setValue(this.plugin.settings[key])
+            .setDynamicTooltip()
+            .onChange(async (v) => {
+              this.plugin.settings[key] = +v;
+              await this.plugin.saveState();
+              this.plugin.debounceViews("colours");
+            })
+        );
+
+    new Setting(containerEl)
+      .setName(tt("Colours"))
+      .setHeading()
+      .setDesc(tt("The sheet's colours. Each picker opens on the colour in use — the theme's own until you choose — and the arrow beside it returns to the theme's."));
+    colourRow(tt("Lowland colour"),
+      tt("The land at the coast, from which the climb is graded. Two swatches: the light theme's, then the dark theme's."),
+      ["terrainLowLight", "terrainLowDark"], [TD.lowLight, TD.lowDark]);
+    colourRow(tt("Summit colour"),
+      tt("The land at the summits, to which the climb is graded. Two swatches: the light theme's, then the dark theme's."),
+      ["terrainHighLight", "terrainHighDark"], [TD.highLight, TD.highDark]);
+    colourRow(tt("Summit dot colour"),
+      tt("The dot on each summit. The theme's accent until you choose; the summit names keep the accent either way."),
+      ["summitDotColor"], [accentHex]);
+    alphaRow(tt("Summit dot opacity"), tt("How strongly the summit dots are drawn."), "summitDotOpacity");
+    colourRow(tt("Note dot colour"),
+      tt("The dot of every other note. A tint of the accent until you choose."),
+      ["dotColor"], [tintHex]);
+    alphaRow(tt("Note dot opacity"),
+      tt("How strongly the best-connected notes' dots are drawn; the least connected are drawn at a little over half of it."),
+      "dotOpacity");
 
     // The four weights share one explanation, so it is said once, on a
     // heading, rather than four times; each slider says only what it weighs.
@@ -6513,6 +8010,11 @@ module.exports = class TufteMapPlugin extends Plugin {
     // default: a hand-edited "huge" must not reach the renderer as a radius.
     const ranges = {
       dotSize: [0.5, 2],
+      contourWidth: [0.5, 3],
+      contourOpacity: [0.2, 3],
+      terrainOpacity: [TERRAIN_OPACITY_MIN, TERRAIN_OPACITY_MAX],
+      summitDotOpacity: [READER_ALPHA_MIN, 1],
+      dotOpacity: [READER_ALPHA_MIN, 1],
       importanceInbound: [0, 10],
       importanceOutbound: [0, 10],
       importanceLength: [0, 10],
@@ -6523,10 +8025,21 @@ module.exports = class TufteMapPlugin extends Plugin {
       this.settings[k] = typeof v === "number" && Number.isFinite(v)
         ? clamp(v, ranges[k][0], ranges[k][1]) : DEFAULT_SETTINGS[k];
     }
+    // A level count is a whole number of bands, through the same sanitiser
+    // the slider and computeMap use, so a "8" written by hand is 8 here too.
+    this.settings.contourLevels = contourLevels(this.settings.contourLevels);
+    // A colour is "#rrggbb" or it is the theme's own.
+    for (const k of ["terrainLowLight", "terrainHighLight", "terrainLowDark", "terrainHighDark", "summitDotColor", "dotColor"]) {
+      this.settings[k] = hexColour(this.settings[k]);
+    }
     const c = data.cache;
+    // `recipe` is read as a number or as 0: a cache written before the field
+    // existed (0.2.0 and earlier) reads as recipe 0 and is not warmed from.
     this.cache = c && c.positions && typeof c.positions === "object"
-      ? { hash: String(c.hash || ""), frameW: +c.frameW || 0, positions: c.positions }
-      : { hash: "", frameW: 0, positions: {} };
+      ? { hash: String(c.hash || ""), frameW: +c.frameW || 0, positions: c.positions,
+        recipe: Number.isFinite(+c.recipe) ? +c.recipe : 0, summits: readSummits(c.summits),
+        check: typeof c.check === "string" ? c.check : "" }
+      : { hash: "", frameW: 0, positions: {}, recipe: 0, summits: {}, check: "" };
   }
 
   /** The four importance weights, in the shape noteImportance takes. */
@@ -6545,7 +8058,15 @@ module.exports = class TufteMapPlugin extends Plugin {
   }
 
   /** Remember where the notes ended up, so the next open is a warm start and
-   *  the reader's map is the map they left. */
+   *  the reader's map is the map they left.  `positions` are the laid-out
+   *  places (layout units, before the frame fit), and with `hash` they are
+   *  the finished layout an unchanged vault gets back as it is; `summits` are
+   *  the top of each summit by its anchor's path, in frame units, which is how
+   *  the next run knows which summits the reader saw and whose they were
+   *  (findPeaks's incumbents, anchorPeaks's returning notes).  Both are
+   *  rounded to four places, which is what the next run is warmed from;
+   *  `check` fingerprints the positions as written (layoutChecksum), so a
+   *  cache edited since is never reused as a finished layout. */
   rememberLayout(model) {
     const positions = {};
     const src = model.layoutPositions;
@@ -6553,7 +8074,14 @@ module.exports = class TufteMapPlugin extends Plugin {
       if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
       positions[k] = [round4(src[k][0]), round4(src[k][1])];
     }
-    this.cache = { hash: model.hash, frameW: model.frameW, positions: positions };
+    const summits = {};
+    const spots = model.summits || {};
+    for (const k in spots) {
+      if (!Object.prototype.hasOwnProperty.call(spots, k)) continue;
+      summits[k] = [round4(spots[k][0]), round4(spots[k][1])];
+    }
+    this.cache = { hash: model.hash, frameW: model.frameW, positions: positions, recipe: LAYOUT_RECIPE,
+      summits: summits, check: TufteMapCore.layoutChecksum(positions) };
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = 0;
@@ -6575,8 +8103,9 @@ module.exports = class TufteMapPlugin extends Plugin {
    *  the last replacing the rest: a weight slider and then the dot-size
    *  slider inside the same 400 ms must not lose the rescore.  When the timer
    *  fires the strongest kind asked for is done once — a recompute redraws
-   *  everything, a rescore re-places the labels too — and "links" is its own
-   *  small job beside them. */
+   *  everything; below it the light kinds COMPOSE: new contour levels re-band
+   *  the model first, then one render (a rescore if a weight moved, else the
+   *  sheet) shows all of it — and "links" is its own small job beside them. */
   debounceViews(what) {
     if (!this.viewPending) this.viewPending = new Set();
     this.viewPending.add(what);
@@ -6587,10 +8116,17 @@ module.exports = class TufteMapPlugin extends Plugin {
       this.viewPending = new Set();
       let main = null;
       for (const k of asked) {
-        if (k !== "links" && k !== "names" && k !== "importance") { main = k; break; }
+        if (!WEAK_VIEW_KINDS.has(k)) { main = k; break; }
       }
-      if (!main) main = asked.has("importance") ? "importance" : (asked.has("names") ? "names" : null);
-      if (main) this.eachView((v) => v.refreshFromSettings(main));
+      if (main) {
+        this.eachView((v) => v.refreshFromSettings(main));
+      } else {
+        if (asked.has("levels")) this.eachView((v) => v.reband());
+        if (asked.has("colours")) this.eachView((v) => v.rereadTheme());
+        const render = asked.has("importance") ? "importance"
+          : (asked.has("names") || asked.has("contours") || asked.has("levels") || asked.has("colours") ? "names" : null);
+        if (render) this.eachView((v) => v.refreshFromSettings(render));
+      }
       if (asked.has("links")) this.eachView((v) => v.refreshFromSettings("links"));
     }, 400);
   }
@@ -6608,7 +8144,7 @@ module.exports = class TufteMapPlugin extends Plugin {
   }
 
   async redrawFromScratch() {
-    this.cache = { hash: "", frameW: 0, positions: {} };
+    this.cache = { hash: "", frameW: 0, positions: {}, recipe: 0, summits: {}, check: "" };
     await this.saveState();
     const leaf = await this.openMap();
     this.eachView((v) => { v.recompute({ cold: true, reason: "command" }).catch((e) => console.error("tufte-map:", e)); });
