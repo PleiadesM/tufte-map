@@ -5356,6 +5356,11 @@ function readTheme(el, settings) {
   probe.style.width = "0";
   probe.style.height = "0";
   probe.style.overflow = "hidden";
+  // One probe reads six colours in a row, so it must not animate between them:
+  // under a theme with a colour transition every reading after the first came
+  // back as the first, the paper, and the contours were drawn in it.
+  probe.style.setProperty("transition", "none", "important");
+  probe.style.setProperty("animation", "none", "important");
   el.appendChild(probe);
   const token = function (expr) {
     probe.style.color = "";

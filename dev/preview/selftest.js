@@ -788,6 +788,32 @@
       state.app.workspace.trigger("css-change");
       await wait(300);
 
+      /* 13b — a theme that animates colour -------------------------------- */
+      // A stylesheet with a colour transition on everything (some themes and
+      // snippets have one) used to make every token after the first read as
+      // the first: the paper.  The contours were then drawn in the paper's own
+      // colour until a theme toggle, during which Obsidian holds transitions
+      // off (reader report, tufte-map issue 1).
+      const stillTheme = Object.assign({}, view.theme);
+      const animated = document.createElement("style");
+      animated.textContent = "* { transition: all 0.4s ease !important; }";
+      document.head.appendChild(animated);
+      state.app.workspace.trigger("css-change");
+      await wait(100);
+      const movingTheme = Object.assign({}, view.theme);
+      const contourInk = view.svg.querySelector("g.tufte-map-contour");
+      const contourStroke = contourInk ? contourInk.getAttribute("stroke") : null;
+      animated.remove();
+      state.app.workspace.trigger("css-change");
+      await wait(100);
+      const tokenNames = ["bg", "ink", "muted", "faint", "accent", "rule"];
+      step("a theme that animates colour does not wash out the contours",
+        "with a colour transition on every element the tokens read the same as without one, and the contours are in the ink",
+        tokenNames.every(function (k) { return movingTheme[k] === stillTheme[k]; }) &&
+        contourStroke === stillTheme.ink && stillTheme.ink !== stillTheme.bg,
+        { still: tokenNames.map(function (k) { return stillTheme[k]; }),
+          moving: tokenNames.map(function (k) { return movingTheme[k]; }), contourStroke: contourStroke });
+
       /* 14 — resize ------------------------------------------------------- */
       const wideLabels = labelCount();
       const wideViewBox = view.svg.getAttribute("viewBox");

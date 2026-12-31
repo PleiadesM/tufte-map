@@ -65,6 +65,8 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- **0.3.1** (2026-12-30)
+  - Contours no longer vanish under themes that animate colour
 - **0.3.0** (2026-09-26)
   - Draw the map to fill its sheet: satellites reeled in
   - Name each summit in red italic beneath a larger red dot
